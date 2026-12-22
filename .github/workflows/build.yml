@@ -73,7 +73,7 @@ jobs:
       - name: Guardar APK do build
         uses: actions/upload-artifact@v4
         with:
-          name: Trilha-${{ env.VERSION }}${{ env.SIGNED == 'true' && '' || '-teste' }}
+          name: Trilha-${{ env.VERSION }}${{ env.SIGNED != 'true' && '-teste' || '' }}
           path: out/*.apk
 
       - name: Notas da versão
