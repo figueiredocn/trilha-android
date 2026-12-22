@@ -1,0 +1,41 @@
+name: Relatar um problema
+description: Algo não funciona como deveria
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Obrigado por ajudar a melhorar o Trilha. Quanto mais detalhes, mais rápido o conserto.
+  - type: textarea
+    id: oque
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema e o que você esperava que acontecesse.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir
+      placeholder: |
+        1. Abri o app
+        2. Busquei "..."
+        3. Toquei em ...
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do Trilha
+      description: Em Ajustes, no fim da tela.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: aparelho
+    attributes:
+      label: Celular e versão do Android
+      placeholder: "Samsung Galaxy A54, Android 14"
+    validations:
+      required: true
+  - type: textarea
+    id: prints
+    attributes:
+      label: Prints ou vídeo (opcional)
