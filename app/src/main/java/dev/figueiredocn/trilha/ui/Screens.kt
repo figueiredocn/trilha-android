@@ -2,6 +2,8 @@
 
 package dev.figueiredocn.trilha.ui
 
+import androidx.compose.animation.core.animateFloat
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable

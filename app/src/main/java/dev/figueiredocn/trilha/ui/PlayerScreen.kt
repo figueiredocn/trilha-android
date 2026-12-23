@@ -85,12 +85,13 @@ fun PlayerScreen(a: Actions, data: AppData, onClose: () -> Unit, onQueue: () -> 
         Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bg, 0.55f to bg.copy(alpha = 0.35f).over(C.Noite), 1f to C.Noite))
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-            val wide = maxWidth > maxHeight && maxWidth >= 560.dp
+            val boxW = maxWidth; val boxH = maxHeight
+            val wide = boxW > boxH && boxW >= 560.dp
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TopBar(originOf(t, data), onClose, onQueue)
                 if (wide) {
                     // horizontal / tablet: capa à esquerda, controles à direita
-                    val coverSize = min(maxHeight - 90.dp, maxWidth * 0.42f)
+                    val coverSize = min(boxH - 90.dp, boxW * 0.42f)
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(t, art, coverSize)
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -103,7 +104,7 @@ fun PlayerScreen(a: Actions, data: AppData, onClose: () -> Unit, onQueue: () -> 
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Cover(t, art, min(maxWidth - 24.dp, maxHeight * 0.42f))
+                        Cover(t, art, min(boxW - 24.dp, boxH * 0.42f))
                         Controls(a, data, t, onQueue, upNext = 2)
                     }
                 }

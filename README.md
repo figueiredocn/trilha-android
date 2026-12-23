@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/banner.png" alt="Telas do Trilha para Android: tela bloqueada, início, tocando agora, fila e ajustes" width="100%">
+  <img src="docs/images/banner.png" alt="Telas do Trilha para Android: widget, início, tocando agora, fila e tela bloqueada" width="100%">
 </p>
 
 ---
@@ -46,19 +46,32 @@ O **Trilha** toca o áudio de vídeos públicos do YouTube como um app de músic
 | ❤️ **Playlists** | Playlists e Curtidas salvas no aparelho. Importe as playlists do Trilha para PC (arquivo `dados.json`). |
 | 📻 **Modo rádio** | Quando a fila acaba, continua com músicas parecidas. O "rádio sem pausa" busca as próximas antes de a fila terminar. |
 | ⚡ **Troca rápida** | A próxima música já fica preparada, e a troca leva menos de 1 segundo. No Wi-Fi, músicas de até 15 minutos são baixadas antes. |
+| 🎨 **Player com as cores da capa** | O fundo acompanha as cores de cada música. Mostra de onde ela vem (playlist ou rádio) e as próximas da fila com o selo **PRONTA**. Com o celular deitado ou no tablet, a capa fica ao lado dos controles. |
+| 🧩 **Widget** | Três tamanhos na tela inicial: play, pausa e próxima sem abrir o app. O grande também tem Rádio, Fila e "A seguir". |
+| 📥 **Playlists offline** | Baixe uma playlist para ouvir sem internet. Só no Wi-Fi por padrão, com qualidade econômica opcional. As músicas ficam protegidas dentro do app. |
+| ↕️ **Reordenar** | Segure a alça ao lado da música e arraste para mudar a ordem da playlist. |
+| ⏱️ **Timer de sono** | Para a música em 15 a 90 minutos ou no fim da música atual. |
+| ⏭️ **Pular partes sem música** | Introduções e falas dos clipes são puladas sozinhas, com as marcações do SponsorBlock. |
 | 📶 **Economia de dados** | Qualidade menor no 4G/5G (opcional) e cache de até 400 MB para músicas já ouvidas. |
 | 🔄 **Atualizações** | Avisa quando sai versão nova aqui no GitHub e instala com a sua confirmação. |
 
 ## Telas
 
 <p align="center">
-  <img src="docs/images/inicio.png" alt="Início e busca" width="19%">
-  <img src="docs/images/player.png" alt="Tocando agora" width="19%">
-  <img src="docs/images/fila.png" alt="Fila" width="19%">
-  <img src="docs/images/bloqueio.png" alt="Tela bloqueada" width="19%">
-  <img src="docs/images/ajustes.png" alt="Ajustes" width="19%">
+  <img src="docs/images/player-v2.png" alt="Tocando agora, com as cores da capa" width="24%">
+  <img src="docs/images/widget.png" alt="Widget na tela inicial, em três tamanhos" width="24%">
+  <img src="docs/images/inicio.png" alt="Início e busca" width="24%">
+  <img src="docs/images/fila.png" alt="Fila" width="24%">
 </p>
-<p align="center"><sub>Início · Tocando agora · Fila · Tela bloqueada · Ajustes (imagens do design do app)</sub></p>
+
+<p align="center">
+  <img src="docs/images/player-tablet.png" alt="Player com o celular deitado ou no tablet" width="74%">
+</p>
+
+<p align="center">
+  <img src="docs/images/bloqueio.png" alt="Tela bloqueada" width="24%">
+  <img src="docs/images/ajustes.png" alt="Ajustes" width="24%">
+</p>
 
 ## Instalação
 
