@@ -2,6 +2,8 @@ package dev.figueiredocn.trilha.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -45,7 +47,6 @@ class PlaybackService : MediaSessionService() {
     private var prefetchJob: Job? = null
     private var radioJob: Job? = null
     private var playWhenRadioArrives = false
-    private val retried = mutableSetOf<String>()
     private val precaching = mutableSetOf<String>()
     private val store by lazy { Store.get(this) }
 
@@ -98,6 +99,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
         saveQueue()
         scope.cancel()
         session?.run {
@@ -138,24 +140,101 @@ class PlaybackService : MediaSessionService() {
             if (playbackState == Player.STATE_ENDED && store.settings.radio) fetchRadio(play = true)
         }
 
-        override fun onPlayerError(error: PlaybackException) {
-            val id = player.currentMediaItem?.mediaId ?: return
-            val title = player.currentMediaItem?.mediaMetadata?.title ?: id
-            PlayerErrors.report(this@PlaybackService, "Tocar \"$title\" ($id) [${error.errorCodeName}]", error)
-            if (retried.add(id)) {
-                // endereço expirado ou recusado: descobre de novo e continua de onde parou
-                UrlCache.invalidate(id)
+        override fun onPlayerError(error: PlaybackException) = handleError(error)
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                // tocou de verdade: zera as contagens de falha
+                consecutiveFailures = 0
+                player.currentMediaItem?.mediaId?.let { attempts.remove(it) }
+                waitingNetwork = false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ tratamento de erros
+    private val attempts = mutableMapOf<String, Int>()
+    private var consecutiveFailures = 0
+    private var waitingNetwork = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun handleError(error: PlaybackException) {
+        val item = player.currentMediaItem ?: return
+        val id = item.mediaId
+        val title = item.mediaMetadata.title?.toString() ?: id
+        val kind = PlayerErrors.classify(error)
+        val n = (attempts[id] ?: 0) + 1
+        attempts[id] = n
+        PlayerErrors.report(this, "Tocar \"$title\" ($id) [${error.errorCodeName}] tipo=$kind tentativa=$n", error)
+        val position = player.currentPosition
+
+        fun retry(delayMs: Long) {
+            UrlCache.invalidate(id)
+            scope.launch {
+                delay(delayMs)
+                if (player.currentMediaItem?.mediaId != id) return@launch
+                player.seekTo(player.currentMediaItemIndex, position)
+                player.prepare()
+                player.play()
+            }
+        }
+
+        fun skip(reason: String) {
+            consecutiveFailures++
+            attempts.remove(id)
+            if (consecutiveFailures >= 3) {
+                // várias seguidas: para, em vez de "queimar" a fila inteira
+                player.pause()
+                PlayerErrors.notify("Várias músicas falharam seguidas. $reason Toque em play para tentar de novo.")
+                consecutiveFailures = 0
+                return
+            }
+            if (player.hasNextMediaItem()) {
+                PlayerErrors.notify("Pulando “$title”: $reason")
+                player.seekToNextMediaItem()
                 player.prepare()
                 player.play()
             } else {
-                retried.remove(id)
-                if (player.hasNextMediaItem()) {
-                    player.seekToNextMediaItem()
+                PlayerErrors.notify("Não deu para tocar “$title”: $reason")
+            }
+        }
+
+        when (kind) {
+            FailKind.EXPIRED -> if (n <= 2) retry(0) else skip(PlayerErrors.friendly(error))
+            FailKind.NETWORK -> {
+                // sem internet: não pula nada, espera a conexão voltar
+                waitingNetwork = true
+                attempts.remove(id)
+                PlayerErrors.notify("Sem internet. O Trilha continua sozinho quando a conexão voltar.")
+                watchNetwork()
+            }
+            FailKind.BOT -> if (n == 1) {
+                PlayerErrors.notify("O YouTube pediu uma verificação. Tentando de novo…")
+                retry(4_000)
+            } else skip("o YouTube bloqueou temporariamente sua conexão. Tente em alguns minutos ou troque entre Wi-Fi e dados móveis.")
+            FailKind.CONTENT -> skip(PlayerErrors.friendly(error))
+            FailKind.OTHER -> if (n == 1) retry(1_500) else skip(PlayerErrors.friendly(error))
+        }
+    }
+
+    /** Retoma a música quando a internet voltar. */
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scope.launch {
+                    if (!waitingNetwork) return@launch
+                    delay(1_500)
+                    waitingNetwork = false
+                    player.currentMediaItem?.mediaId?.let { UrlCache.invalidate(it) }
                     player.prepare()
                     player.play()
+                    PlayerErrors.notify("Internet de volta. Continuando…")
                 }
             }
         }
+        runCatching { cm.registerDefaultNetworkCallback(cb); networkCallback = cb }
     }
 
     private fun isLast() = player.mediaItemCount > 0 && player.currentMediaItemIndex == player.mediaItemCount - 1

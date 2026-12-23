@@ -122,6 +122,8 @@ fun App(conn: PlayerConnection, sharedLink: MutableState<String?>) {
     LaunchedEffect(Unit) { while (true) { conn.tick(); delay(500) } }
     LaunchedEffect(sharedLink.value) { sharedLink.value?.let { a.openLink(it); sharedLink.value = null } }
     LaunchedEffect(conn.error) { conn.error?.let { a.toast(it); conn.error = null } }
+    val notice by dev.figueiredocn.trilha.player.PlayerErrors.last.collectAsStateWithLifecycle()
+    LaunchedEffect(notice) { notice?.let { a.toast(it); dev.figueiredocn.trilha.player.PlayerErrors.consume() } }
 
     BackHandler(showPlayer) { showPlayer = false }
     BackHandler(!showPlayer && openPlaylist != null && tab == 2) { openPlaylist = null }

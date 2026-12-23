@@ -22,6 +22,15 @@ import java.time.OffsetDateTime
 /** Erro do YouTube já traduzido para o usuário (vai dentro da exceção que o player recebe). */
 class TrilhaPlaybackException(val friendly: String, cause: Throwable) : IOException(friendly, cause)
 
+/** Tipo de falha, que decide o que o serviço faz sozinho. */
+enum class FailKind {
+    BOT,      // YouTube pediu "não sou um robô": espera, tenta de novo, depois pula
+    CONTENT,  // vídeo com restrição (idade, país, privado, pago): pula na hora
+    NETWORK,  // sem internet: pausa e retoma sozinho quando a conexão voltar
+    EXPIRED,  // endereço do áudio expirou/foi recusado: pega outro e continua do mesmo ponto
+    OTHER,    // desconhecido: tenta de novo uma vez, depois pula
+}
+
 /** Traduz erros de reprodução e guarda um registro em files/erros.log para diagnóstico. */
 object PlayerErrors {
     private val _last = MutableStateFlow<String?>(null)
@@ -46,6 +55,34 @@ object PlayerErrors {
         }
         return "Não foi possível tocar esta música (${t.javaClass.simpleName})."
     }
+
+    fun classify(t: Throwable): FailKind {
+        var e: Throwable? = t
+        while (e != null) {
+            when (e) {
+                is SignInConfirmNotBotException, is ReCaptchaException -> return FailKind.BOT
+                is AgeRestrictedContentException, is GeographicRestrictionException, is PaidContentException,
+                is YoutubeMusicPremiumContentException, is PrivateContentException,
+                is ContentNotAvailableException -> return FailKind.CONTENT
+                is UnknownHostException, is SocketTimeoutException, is java.net.ConnectException,
+                is java.net.NoRouteToHostException -> return FailKind.NETWORK
+                is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException ->
+                    return if (e.responseCode in listOf(403, 404, 410, 416)) FailKind.EXPIRED else FailKind.OTHER
+            }
+            e = e.cause
+        }
+        if (t is androidx.media3.common.PlaybackException) {
+            when (t.errorCode) {
+                androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> return FailKind.NETWORK
+                androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> return FailKind.EXPIRED
+            }
+        }
+        return FailKind.OTHER
+    }
+
+    /** Aviso para a tela (sem registrar erro). */
+    fun notify(msg: String) { _last.value = msg }
 
     fun report(context: Context, what: String, t: Throwable) {
         val msg = friendly(t)

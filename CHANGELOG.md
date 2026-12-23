@@ -1,5 +1,15 @@
 # Novidades do Trilha para Android
 
+## 0.1.2
+
+- Tratamento automático de erros. O app decide sozinho o que fazer em cada caso:
+  - **Verificação de robô do YouTube:** espera alguns segundos e tenta de novo; se continuar, pula a música.
+  - **Vídeo com restrição** (idade, país, privado, pago): pula na hora e avisa o motivo.
+  - **Sem internet:** pausa sem pular nada e continua sozinho quando a conexão voltar.
+  - **Endereço do áudio expirado:** pega um novo e continua do mesmo ponto, sem você perceber.
+  - **Várias falhas seguidas:** para de tocar em vez de pular a fila inteira e explica o que houve.
+- Avisos curtos na tela dizendo o que aconteceu ("Pulando “…”: …", "Internet de volta. Continuando…").
+
 ## 0.1.1
 
 - Correção: algumas músicas não tocavam e mostravam "ERROR_CODE_IO_UNSPECIFIED". O YouTube estava pedindo "confirme que você não é um robô". Agora o Trilha gera o comprovante de navegador (poToken) dentro do próprio app, como o NewPipe faz.
