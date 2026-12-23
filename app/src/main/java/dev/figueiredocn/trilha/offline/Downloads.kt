@@ -17,6 +17,7 @@ import dev.figueiredocn.trilha.data.AppData
 import dev.figueiredocn.trilha.data.Store
 import dev.figueiredocn.trilha.data.Track
 import dev.figueiredocn.trilha.player.AudioPipeline
+import dev.figueiredocn.trilha.player.BotGate
 import dev.figueiredocn.trilha.player.FailKind
 import dev.figueiredocn.trilha.player.PlayerErrors
 import dev.figueiredocn.trilha.player.Tracks
@@ -50,7 +51,7 @@ object Downloads {
             // Um download por vez e poucas tentativas: pedir vários endereços ao YouTube de uma vez
             // faz ele exigir "não sou um robô" (inclusive para a música que está tocando).
             // Na qualidade normal, reaproveita o endereço que o player já pediu.
-            val upstream = AudioPipeline.youtubeFactory(app, { store.settings.offlineLowQuality }, useUrlCache = !store.settings.offlineLowQuality)
+            val upstream = AudioPipeline.youtubeFactory(app, { store.settings.offlineLowQuality }, useUrlCache = !store.settings.offlineLowQuality, beforeResolve = ::spaceOut)
             DownloadManager(app, AudioPipeline.database(app), AudioPipeline.downloadCache(app), upstream, Executors.newSingleThreadExecutor()).apply {
                 maxParallelDownloads = 1
                 minRetryCount = 1
@@ -91,8 +92,23 @@ object Downloads {
     // ------------------------------------------------ falhas: registro e nova tentativa sozinha
     private val tries = HashMap<String, Int>()
     private val nextTry = HashMap<String, Long>()
-    @Volatile private var botUntil = 0L
     private const val MAX_TRIES = 4
+    @Volatile private var lastResolve = 0L
+    @Volatile private var pausedForBot = false
+
+    /** Espaça os pedidos de endereço feitos pelos downloads (no mínimo 8 s entre um e outro). */
+    private fun spaceOut() = synchronized(this) {
+        val wait = lastResolve + 8_000L - System.currentTimeMillis()
+        if (wait > 0) Thread.sleep(wait)
+        lastResolve = System.currentTimeMillis()
+    }
+
+    /** Pausa os downloads enquanto o YouTube estiver desconfiado (o player tem prioridade). */
+    fun pauseForBot(context: Context) {
+        if (manager == null || pausedForBot) return
+        pausedForBot = true
+        runCatching { DownloadService.sendPauseDownloads(context.applicationContext, OfflineService::class.java, false) }
+    }
 
     private fun onFailed(app: Context, d: Download, e: Exception) {
         val title = runCatching { String(d.request.data) }.getOrDefault(d.request.id)
@@ -101,7 +117,7 @@ object Downloads {
         PlayerErrors.log(app, "Baixar \"$title\" (${d.request.id}) tipo=$kind tentativa=$n", e)
         val now = System.currentTimeMillis()
         val wait = when (kind) {
-            FailKind.BOT -> { botUntil = now + 15 * 60_000L; 15 * 60_000L } // YouTube desconfiou: dá um tempo geral
+            FailKind.BOT -> { BotGate.trip(15); pauseForBot(app); 15 * 60_000L } // YouTube desconfiou: dá um tempo geral
             FailKind.CONTENT -> Long.MAX_VALUE                               // vídeo restrito: não adianta insistir
             else -> if (n == 1) 60_000L else 5 * 60_000L
         }
@@ -114,14 +130,23 @@ object Downloads {
     /** "Tentar de novo" na tela: zera as tentativas das que falharam. */
     fun retryNow(context: Context, data: AppData) {
         synchronized(this) { tries.clear(); nextTry.clear() }
-        botUntil = 0
+        BotGate.clear()
+        resumeIfPaused(context)
         sync(context, data)
+    }
+
+    private fun resumeIfPaused(context: Context) {
+        if (!pausedForBot) return
+        pausedForBot = false
+        runCatching { DownloadService.sendResumeDownloads(context.applicationContext, OfflineService::class.java, false) }
     }
 
     /** Chamado de tempos em tempos com o app aberto: tenta de novo as que falharam, com calma. */
     fun tick(context: Context, data: AppData) {
         val now = System.currentTimeMillis()
-        if (data.offline.isEmpty() || now < botUntil) return
+        if (data.offline.isEmpty()) return
+        if (BotGate.active) { pauseForBot(context); return }
+        resumeIfPaused(context)
         val due = _states.value.any { (id, st) ->
             st.failed && !gaveUp(id) && (synchronized(this) { nextTry[id] } ?: 0L) <= now
         }
@@ -144,7 +169,7 @@ object Downloads {
         for ((id, t) in wanted) {
             val st = have[id]?.state
             val failedDue = st == Download.STATE_FAILED && !gaveUp(id) &&
-                (synchronized(this) { nextTry[id] } ?: 0L) <= System.currentTimeMillis() && System.currentTimeMillis() >= botUntil
+                (synchronized(this) { nextTry[id] } ?: 0L) <= System.currentTimeMillis() && !BotGate.active
             if (st == null || failedDue) {
                 val req = DownloadRequest.Builder(id, Tracks.uriFor(id))
                     .setCustomCacheKey(id)

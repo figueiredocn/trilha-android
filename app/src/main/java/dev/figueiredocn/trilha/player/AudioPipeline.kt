@@ -79,7 +79,7 @@ object AudioPipeline {
         Store.get(context).settings.dataSaver && isMetered(context)
 
     /** Pede o áudio ao YouTube (trilha://yt/<id> → endereço real). [low] decide a qualidade. */
-    fun youtubeFactory(context: Context, low: () -> Boolean, useUrlCache: Boolean = true): ResolvingDataSource.Factory {
+    fun youtubeFactory(context: Context, low: () -> Boolean, useUrlCache: Boolean = true, beforeResolve: (() -> Unit)? = null): ResolvingDataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Net.USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
@@ -90,6 +90,7 @@ object AudioPipeline {
             if (uri.scheme == Tracks.SCHEME) {
                 val id = uri.lastPathSegment ?: throw IOException("id ausente")
                 val url = try {
+                    if (!(useUrlCache && UrlCache.has(id))) beforeResolve?.invoke()
                     if (useUrlCache) UrlCache.resolve(id, low()) else YouTube.audioUrl(id, low())
                 } catch (e: Exception) {
                     throw TrilhaPlaybackException(PlayerErrors.friendly(e), e)

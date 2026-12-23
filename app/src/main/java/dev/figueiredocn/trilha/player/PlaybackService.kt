@@ -320,10 +320,29 @@ class PlaybackService : MediaSessionService() {
                 PlayerErrors.notify("Sem internet. O Trilha continua sozinho quando a conexão voltar.")
                 watchNetwork()
             }
-            FailKind.BOT -> if (n == 1) {
-                PlayerErrors.notify("O YouTube pediu uma verificação. Tentando de novo…")
-                retry(4_000)
-            } else skip("o YouTube bloqueou temporariamente sua conexão. Tente em alguns minutos ou troque entre Wi-Fi e dados móveis.")
+            FailKind.BOT -> {
+                // O bloqueio é da conexão, não da música: pular para a próxima só gasta mais
+                // pedidos e prolonga o bloqueio. Downloads param; músicas baixadas seguem tocando.
+                BotGate.trip(10)
+                dev.figueiredocn.trilha.offline.Downloads.pauseForBot(this)
+                val offlineNext = nextDownloaded()
+                when {
+                    offlineNext >= 0 -> {
+                        attempts.remove(id)
+                        PlayerErrors.notify("O YouTube pediu uma verificação. Enquanto isso, tocando as músicas baixadas.")
+                        player.seekTo(offlineNext, 0); player.prepare(); player.play()
+                    }
+                    n == 1 -> {
+                        PlayerErrors.notify("O YouTube pediu uma verificação. Tentando de novo em 30 segundos…")
+                        retry(30_000)
+                    }
+                    else -> {
+                        attempts.remove(id)
+                        player.pause()
+                        PlayerErrors.notify("O YouTube bloqueou sua conexão por alguns minutos. Toque em play mais tarde ou troque entre Wi-Fi e dados móveis.")
+                    }
+                }
+            }
             FailKind.CONTENT -> skip(PlayerErrors.friendly(error))
             FailKind.OTHER -> if (n == 1) retry(1_500) else skip(PlayerErrors.friendly(error))
         }
