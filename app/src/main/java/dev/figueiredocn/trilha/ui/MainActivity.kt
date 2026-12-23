@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -133,7 +134,15 @@ fun App(conn: PlayerConnection, sharedLink: MutableState<String?>, openRequest: 
     }
     // playlists offline: baixa o que falta e acompanha o andamento
     LaunchedEffect(data.offline, data.playlists) { dev.figueiredocn.trilha.offline.Downloads.sync(ctx, data) }
-    LaunchedEffect(Unit) { while (true) { dev.figueiredocn.trilha.offline.Downloads.refresh(); delay(1_500) } }
+    val dataNow by rememberUpdatedState(data)
+    LaunchedEffect(Unit) {
+        var n = 0
+        while (true) {
+            dev.figueiredocn.trilha.offline.Downloads.refresh()
+            if (++n % 20 == 0) dev.figueiredocn.trilha.offline.Downloads.tick(ctx, dataNow) // a cada ~30 s
+            delay(1_500)
+        }
+    }
     LaunchedEffect(conn.error) { conn.error?.let { a.toast(it); conn.error = null } }
     val notice by dev.figueiredocn.trilha.player.PlayerErrors.last.collectAsStateWithLifecycle()
     LaunchedEffect(notice) { notice?.let { a.toast(it); dev.figueiredocn.trilha.player.PlayerErrors.consume() } }

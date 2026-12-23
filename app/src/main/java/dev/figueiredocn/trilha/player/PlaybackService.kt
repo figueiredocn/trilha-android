@@ -304,7 +304,17 @@ class PlaybackService : MediaSessionService() {
         when (kind) {
             FailKind.EXPIRED -> if (n <= 2) retry(0) else skip(PlayerErrors.friendly(error))
             FailKind.NETWORK -> {
-                // sem internet: não pula nada, espera a conexão voltar
+                // sem internet: se houver músicas baixadas mais à frente na fila, segue por elas
+                val offlineNext = if (!hasInternet()) nextDownloaded() else -1
+                if (offlineNext >= 0) {
+                    attempts.remove(id)
+                    PlayerErrors.notify("Sem internet: “$title” não está baixada. Tocando as músicas offline.")
+                    player.seekTo(offlineNext, 0)
+                    player.prepare()
+                    player.play()
+                    return
+                }
+                // senão, não pula nada e espera a conexão voltar
                 waitingNetwork = true
                 attempts.remove(id)
                 PlayerErrors.notify("Sem internet. O Trilha continua sozinho quando a conexão voltar.")
@@ -317,6 +327,20 @@ class PlaybackService : MediaSessionService() {
             FailKind.CONTENT -> skip(PlayerErrors.friendly(error))
             FailKind.OTHER -> if (n == 1) retry(1_500) else skip(PlayerErrors.friendly(error))
         }
+    }
+
+    private fun hasInternet(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Posição da próxima música da fila que já está baixada, ou -1. */
+    private fun nextDownloaded(): Int {
+        for (i in player.currentMediaItemIndex + 1 until player.mediaItemCount) {
+            if (AudioPipeline.isDownloaded(this, player.getMediaItemAt(i).mediaId)) return i
+        }
+        return -1
     }
 
     /** Retoma a música quando a internet voltar. */
@@ -371,6 +395,7 @@ class PlaybackService : MediaSessionService() {
         val next = player.nextMediaItemIndex
         if (next == C.INDEX_UNSET) return
         val id = player.getMediaItemAt(next).mediaId
+        if (AudioPipeline.isDownloaded(this, id)) return // já está no aparelho: nada a pedir ao YouTube
         val low = AudioPipeline.lowQualityNow(this)
         prefetchJob = scope.launch {
             delay(4_000) // não pesa no começo da música nem quando o usuário pula rápido
@@ -389,6 +414,7 @@ class PlaybackService : MediaSessionService() {
         val seconds = item.mediaMetadata.extras?.getLong("duration", -1L) ?: -1L
         if (seconds <= 0 || seconds > 15 * 60) return
         val id = item.mediaId
+        if (AudioPipeline.isDownloaded(this, id)) return
         if (!precaching.add(id)) return
         scope.launch(Dispatchers.IO) { runCatching { AudioPipeline.precache(this@PlaybackService, id) } }
     }

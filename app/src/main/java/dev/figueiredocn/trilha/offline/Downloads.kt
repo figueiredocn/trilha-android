@@ -17,6 +17,8 @@ import dev.figueiredocn.trilha.data.AppData
 import dev.figueiredocn.trilha.data.Store
 import dev.figueiredocn.trilha.data.Track
 import dev.figueiredocn.trilha.player.AudioPipeline
+import dev.figueiredocn.trilha.player.FailKind
+import dev.figueiredocn.trilha.player.PlayerErrors
 import dev.figueiredocn.trilha.player.Tracks
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +27,8 @@ import java.util.concurrent.Executors
 /** Estado de uma música baixada (ou baixando) para ouvir offline. */
 data class DlState(val state: Int, val percent: Float, val bytes: Long) {
     val done get() = state == 3          // Download.STATE_COMPLETED
-    val active get() = state == 0 || state == 2 || state == 5 || state == 7 // na fila, baixando, reiniciando
+    val active get() = state == 0 || state == 2 || state == 7 // na fila, baixando, reiniciando
+    val queued get() = state == 0
     val failed get() = state == 4
 }
 
@@ -44,12 +47,19 @@ object Downloads {
         manager ?: run {
             val app = context.applicationContext
             val store = Store.get(app)
-            val upstream = AudioPipeline.youtubeFactory(app, { store.settings.offlineLowQuality }, useUrlCache = false)
-            DownloadManager(app, AudioPipeline.database(app), AudioPipeline.downloadCache(app), upstream, Executors.newFixedThreadPool(2)).apply {
-                maxParallelDownloads = 2
+            // Um download por vez e poucas tentativas: pedir vários endereços ao YouTube de uma vez
+            // faz ele exigir "não sou um robô" (inclusive para a música que está tocando).
+            // Na qualidade normal, reaproveita o endereço que o player já pediu.
+            val upstream = AudioPipeline.youtubeFactory(app, { store.settings.offlineLowQuality }, useUrlCache = !store.settings.offlineLowQuality)
+            DownloadManager(app, AudioPipeline.database(app), AudioPipeline.downloadCache(app), upstream, Executors.newSingleThreadExecutor()).apply {
+                maxParallelDownloads = 1
+                minRetryCount = 1
                 requirements = requirementsFor(store.settings.offlineWifiOnly)
                 addListener(object : DownloadManager.Listener {
-                    override fun onDownloadChanged(dm: DownloadManager, download: Download, finalException: Exception?) = refresh()
+                    override fun onDownloadChanged(dm: DownloadManager, download: Download, finalException: Exception?) {
+                        if (download.state == Download.STATE_FAILED && finalException != null) onFailed(app, download, finalException)
+                        refresh()
+                    }
                     override fun onDownloadRemoved(dm: DownloadManager, download: Download) = refresh()
                     override fun onIdle(dm: DownloadManager) = refresh()
                 })
@@ -78,6 +88,46 @@ object Downloads {
 
     fun isDownloaded(id: String) = _states.value[id]?.state == Download.STATE_COMPLETED
 
+    // ------------------------------------------------ falhas: registro e nova tentativa sozinha
+    private val tries = HashMap<String, Int>()
+    private val nextTry = HashMap<String, Long>()
+    @Volatile private var botUntil = 0L
+    private const val MAX_TRIES = 4
+
+    private fun onFailed(app: Context, d: Download, e: Exception) {
+        val title = runCatching { String(d.request.data) }.getOrDefault(d.request.id)
+        val kind = PlayerErrors.classify(e)
+        val n = synchronized(this) { (tries[d.request.id] ?: 0) + 1 }.also { synchronized(this) { tries[d.request.id] = it } }
+        PlayerErrors.log(app, "Baixar \"$title\" (${d.request.id}) tipo=$kind tentativa=$n", e)
+        val now = System.currentTimeMillis()
+        val wait = when (kind) {
+            FailKind.BOT -> { botUntil = now + 15 * 60_000L; 15 * 60_000L } // YouTube desconfiou: dá um tempo geral
+            FailKind.CONTENT -> Long.MAX_VALUE                               // vídeo restrito: não adianta insistir
+            else -> if (n == 1) 60_000L else 5 * 60_000L
+        }
+        synchronized(this) { nextTry[d.request.id] = if (wait == Long.MAX_VALUE) Long.MAX_VALUE else now + wait }
+    }
+
+    /** Músicas que falharam e não vão mais tentar sozinhas. */
+    fun gaveUp(id: String) = synchronized(this) { (tries[id] ?: 0) >= MAX_TRIES || nextTry[id] == Long.MAX_VALUE }
+
+    /** "Tentar de novo" na tela: zera as tentativas das que falharam. */
+    fun retryNow(context: Context, data: AppData) {
+        synchronized(this) { tries.clear(); nextTry.clear() }
+        botUntil = 0
+        sync(context, data)
+    }
+
+    /** Chamado de tempos em tempos com o app aberto: tenta de novo as que falharam, com calma. */
+    fun tick(context: Context, data: AppData) {
+        val now = System.currentTimeMillis()
+        if (data.offline.isEmpty() || now < botUntil) return
+        val due = _states.value.any { (id, st) ->
+            st.failed && !gaveUp(id) && (synchronized(this) { nextTry[id] } ?: 0L) <= now
+        }
+        if (due) sync(context, data)
+    }
+
     fun usedBytes(): Long = _states.value.values.filter { it.state == Download.STATE_COMPLETED }.sumOf { it.bytes }
 
     /**
@@ -93,7 +143,9 @@ object Downloads {
         val have = _states.value
         for ((id, t) in wanted) {
             val st = have[id]?.state
-            if (st == null || st == Download.STATE_FAILED || st == Download.STATE_REMOVING) {
+            val failedDue = st == Download.STATE_FAILED && !gaveUp(id) &&
+                (synchronized(this) { nextTry[id] } ?: 0L) <= System.currentTimeMillis() && System.currentTimeMillis() >= botUntil
+            if (st == null || failedDue) {
                 val req = DownloadRequest.Builder(id, Tracks.uriFor(id))
                     .setCustomCacheKey(id)
                     .setData(t.title.toByteArray())
@@ -125,7 +177,10 @@ class OfflineService : DownloadService(
 ) {
     override fun getDownloadManager(): DownloadManager = Downloads.manager(this)
 
-    override fun getScheduler(): Scheduler = PlatformScheduler(this, JOB_ID)
+    // No Android 12+ o sistema não deixa um agendamento em segundo plano abrir este serviço
+    // (o app fecharia). Lá, os downloads continuam quando o Trilha é aberto.
+    override fun getScheduler(): Scheduler? =
+        if (android.os.Build.VERSION.SDK_INT >= 31) null else PlatformScheduler(this, JOB_ID)
 
     override fun getForegroundNotification(downloads: MutableList<Download>, notMetRequirements: Int): Notification =
         DownloadNotificationHelper(this, Downloads.CHANNEL).buildProgressNotification(

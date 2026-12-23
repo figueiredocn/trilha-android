@@ -77,6 +77,7 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
         // ---- offline
         val done = list.count { states[it.id]?.done == true }
         val active = list.filter { states[it.id]?.active == true }
+        val failed = list.count { states[it.id]?.failed == true }
         Row(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Grafite)
                 .border(1.dp, C.Linha, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -85,15 +86,27 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
             Icon(Ic.Download, null, tint = if (offline) C.Verde else C.Cinza, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (offline) "Disponível offline" else "Ouvir sem internet", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        !offline -> "Ouvir sem internet"
+                        done == list.size -> "Disponível offline"
+                        else -> "Baixando para ouvir offline"
+                    }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                )
                 Text(
                     when {
                         !offline -> "Baixa as músicas desta playlist no aparelho"
-                        active.isNotEmpty() -> "Baixando: $done de ${list.size} prontas"
-                        done < list.size && a.store.settings.offlineWifiOnly -> "$done de ${list.size} prontas · o resto baixa no Wi-Fi"
-                        else -> "$done de ${list.size} músicas baixadas"
-                    }, fontSize = 12.sp, color = C.Cinza,
+                        done == list.size -> "Todas as ${list.size} músicas tocam sem internet"
+                        failed > 0 && active.isEmpty() -> "$done de ${list.size} prontas · $failed não baixaram"
+                        active.isNotEmpty() && failed > 0 -> "$done de ${list.size} prontas · baixando · $failed com falha"
+                        active.isNotEmpty() -> "$done de ${list.size} prontas · baixando uma por vez"
+                        a.store.settings.offlineWifiOnly -> "$done de ${list.size} prontas · o resto baixa no Wi-Fi"
+                        else -> "$done de ${list.size} prontas"
+                    }, fontSize = 12.sp, color = if (failed > 0) C.LaranjaClaro else C.Cinza,
                 )
+            }
+            if (offline && failed > 0) TextButton(onClick = { Downloads.retryNow(a.ctx, data) }) {
+                Text("Tentar de novo", color = C.LaranjaClaro, fontWeight = FontWeight.Bold)
             }
             if (offline) TextButton(onClick = { a.confirm("Remover downloads?", "As músicas de “$name” deixam de tocar sem internet. A playlist continua salva.") { a.setOffline(name, false) } }) {
                 Text("Remover", color = C.LaranjaClaro)
@@ -133,8 +146,18 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
                         }
                         when {
                             offline && st?.done == true -> Icon(Ic.Check, "Baixada", tint = C.Verde, modifier = Modifier.size(16.dp))
-                            offline && st?.active == true -> Text("${st.percent.toInt()}%", fontSize = 11.sp, color = C.LaranjaClaro, fontFamily = Mono)
-                            offline && st?.failed == true -> Text("falhou", fontSize = 11.sp, color = C.LaranjaClaro)
+                            offline && st?.active == true -> Text(
+                                when {
+                                    st.percent >= 1f -> "${st.percent.toInt()}%"
+                                    st.bytes > 0 -> "%.1f MB".format(st.bytes / 1_048_576f)
+                                    st.queued -> "na fila"
+                                    else -> "iniciando"
+                                }, fontSize = 11.sp, color = C.LaranjaClaro, fontFamily = Mono,
+                            )
+                            offline && st?.failed == true -> Text(
+                                if (Downloads.gaveUp(t.id)) "falhou" else "tenta de novo já já",
+                                fontSize = 11.sp, color = C.LaranjaClaro,
+                            )
                         }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Ic.MoreV, "Mais opções", tint = C.Cinza, modifier = Modifier.size(18.dp)) }

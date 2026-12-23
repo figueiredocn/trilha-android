@@ -63,6 +63,13 @@ object AudioPipeline {
         len > 0 && c.isCached(id, 0, len)
     }.getOrDefault(false)
 
+    /** A música está inteira nas baixadas (toca sem internet)? */
+    fun isDownloaded(context: Context, id: String): Boolean = runCatching {
+        val c = downloadCache(context)
+        val len = androidx.media3.datasource.cache.ContentMetadata.getContentLength(c.getContentMetadata(id))
+        len > 0 && c.isCached(id, 0, len)
+    }.getOrDefault(false)
+
     fun isMetered(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         return cm?.isActiveNetworkMetered ?: true

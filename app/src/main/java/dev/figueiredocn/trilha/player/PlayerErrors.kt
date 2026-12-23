@@ -85,8 +85,13 @@ object PlayerErrors {
     fun notify(msg: String) { _last.value = msg }
 
     fun report(context: Context, what: String, t: Throwable) {
+        _last.value = friendly(t)
+        log(context, what, t)
+    }
+
+    /** Só grava no registro de erros, sem aviso na tela. */
+    fun log(context: Context, what: String, t: Throwable) {
         val msg = friendly(t)
-        _last.value = msg
         runCatching {
             val f = File(context.filesDir, "erros.log")
             if (f.length() > 200_000) f.writeText("")
