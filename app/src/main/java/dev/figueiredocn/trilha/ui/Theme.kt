@@ -40,6 +40,11 @@ fun TrilhaTheme(content: @Composable () -> Unit) {
             outline = C.Borda,
             outlineVariant = C.Linha,
         ),
-        content = content,
+        content = {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.material3.LocalContentColor provides C.Branco,
+                content = content,
+            )
+        },
     )
 }

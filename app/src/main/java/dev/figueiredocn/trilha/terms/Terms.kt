@@ -22,7 +22,7 @@ import java.time.format.DateTimeFormatter
  */
 object Terms {
     /** Mude esta versão quando o texto do TERMOS.md mudar: o app pede novo aceite. */
-    const val VERSION = "1.0"
+    const val VERSION = "1.1"
     private const val ASSET = "termos.md"
 
     @Serializable

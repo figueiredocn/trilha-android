@@ -1,5 +1,19 @@
 # Novidades do Trilha para Android
 
+## 0.2.0
+
+**Termos de uso atualizados (versão 1.1).** Ao abrir, o app pede um novo aceite: os termos agora incluem as playlists offline, o pular partes sem música e o widget.
+
+- **Player novo:** o fundo ganha as cores da capa, a capa aparece em alta qualidade e sem faixas pretas, e a barra de progresso ficou fina. No topo aparece de onde vem a música ("Tocando da playlist…", "Modo rádio"). Os botões Rádio, Timer e Fila ganharam nome, e "A seguir" mostra as próximas músicas com o selo PRONTA.
+- **Tela deitada e tablet:** o player se adapta e mostra a capa ao lado dos controles.
+- **Widget da tela inicial** em três tamanhos (pequeno, médio e grande): play, pausa e próxima sem abrir o app. O grande também tem Rádio, Fila e "A seguir".
+- **Playlists offline:** baixe uma playlist para ouvir sem internet, só no Wi-Fi por padrão, com opção de qualidade econômica. Os arquivos ficam protegidos dentro do app.
+- **Reordenar playlists:** segure a alça ao lado da música e arraste.
+- **Timer de sono:** 15 a 90 minutos ou "no fim desta música".
+- **Pular partes sem música:** introduções e falas dos clipes são puladas sozinhas (SponsorBlock). Dá para desligar em Ajustes.
+- **Ícone do Trilha animado** no Início enquanto uma música toca.
+- **Correções:** títulos que ficavam quase invisíveis e ícones deformados (rádio, coração, busca e menu).
+
 ## 0.1.2
 
 - Tratamento automático de erros. O app decide sozinho o que fazer em cada caso:

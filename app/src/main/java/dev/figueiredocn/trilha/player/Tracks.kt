@@ -14,6 +14,9 @@ object Tracks {
 
     fun thumb(id: String) = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
 
+    /** Capa em alta (16:9 sem faixas pretas); nem todo vídeo tem, então há a reserva hq. */
+    fun cover(id: String) = "https://i.ytimg.com/vi/$id/maxresdefault.jpg"
+
     fun toItem(t: Track): MediaItem = MediaItem.Builder()
         .setMediaId(t.id)
         .setUri(uriFor(t.id))
@@ -23,7 +26,10 @@ object Tracks {
                 .setTitle(t.title)
                 .setArtist(t.channel)
                 .setArtworkUri(Uri.parse(thumb(t.id)))
-                .setExtras(Bundle().apply { putLong("duration", t.duration ?: -1L) })
+                .setExtras(Bundle().apply {
+                    putLong("duration", t.duration ?: -1L)
+                    t.src?.let { putString("src", it) }
+                })
                 .build()
         )
         .build()
@@ -33,6 +39,7 @@ object Tracks {
         title = m.mediaMetadata.title?.toString() ?: m.mediaId,
         channel = m.mediaMetadata.artist?.toString() ?: "",
         duration = m.mediaMetadata.extras?.getLong("duration", -1L)?.takeIf { it > 0 },
+        src = m.mediaMetadata.extras?.getString("src"),
     )
 
     /** Itens que chegam do app perdem o endereço interno; o serviço recria. */

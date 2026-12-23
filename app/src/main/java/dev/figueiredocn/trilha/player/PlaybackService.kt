@@ -21,6 +21,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.figueiredocn.trilha.R
 import dev.figueiredocn.trilha.data.Store
+import dev.figueiredocn.trilha.offline.Downloads
+import dev.figueiredocn.trilha.widget.WidgetState
 import dev.figueiredocn.trilha.ui.MainActivity
 import dev.figueiredocn.trilha.yt.UrlCache
 import dev.figueiredocn.trilha.yt.YouTube
@@ -82,6 +84,25 @@ class PlaybackService : MediaSessionService() {
         restoreQueue()
         player.addListener(listener)
 
+        // timer de sono
+        SleepTimer.onFire = { player.pause() }
+        SleepTimer.onEndOfTrack = { on -> player.pauseAtEndOfMediaItems = on }
+
+        // pular partes sem música (SponsorBlock) e manter o widget em dia
+        scope.launch {
+            while (isActive) {
+                delay(700)
+                checkSkip()
+            }
+        }
+        scope.launch {
+            while (isActive) {
+                delay(60_000)
+                if (player.isPlaying) scheduleWidget(coverChanged = false)
+            }
+        }
+        scheduleWidget(coverChanged = true)
+
         // a cada 5 s: perto do fim da música? pré-baixa a próxima
         scope.launch {
             while (isActive) {
@@ -99,6 +120,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        SleepTimer.onFire = null
+        SleepTimer.onEndOfTrack = null
         networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
         saveQueue()
         scope.cancel()
@@ -125,6 +148,8 @@ class PlaybackService : MediaSessionService() {
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            loadSegments(mediaItem?.mediaId)
+            scheduleWidget(coverChanged = true)
             saveQueue()
             mediaItem?.let { store.pushHistory(Tracks.fromItem(it)) }
             schedulePrefetch()
@@ -132,6 +157,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            scheduleWidget(coverChanged = false)
             saveQueue()
             schedulePrefetch()
         }
@@ -142,13 +168,89 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayerError(error: PlaybackException) = handleError(error)
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) SleepTimer.firedAtEndOfTrack()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            scheduleWidget(coverChanged = false)
             if (isPlaying) {
                 // tocou de verdade: zera as contagens de falha
                 consecutiveFailures = 0
                 player.currentMediaItem?.mediaId?.let { attempts.remove(it) }
                 waitingNetwork = false
             }
+        }
+    }
+
+    // ------------------------------------------------------------ pular partes sem música
+    private var segments: List<Pair<Long, Long>> = emptyList()
+    private var segmentsFor: String? = null
+    private var segmentsJob: Job? = null
+
+    private fun loadSegments(id: String?) {
+        segmentsJob?.cancel()
+        segments = emptyList()
+        segmentsFor = id
+        if (id == null || !store.settings.skipNonMusic) return
+        segmentsJob = scope.launch {
+            val list = withContext(Dispatchers.IO) { runCatching { SponsorBlock.segments(id) }.getOrDefault(emptyList()) }
+            if (segmentsFor == id) segments = list
+        }
+    }
+
+    private fun checkSkip() {
+        if (!player.isPlaying || segments.isEmpty() || !store.settings.skipNonMusic) return
+        val pos = player.currentPosition
+        val seg = segments.firstOrNull { pos >= it.first && pos < it.second - 500 } ?: return
+        val dur = player.duration
+        if (dur != C.TIME_UNSET && seg.second >= dur - 1_000) {
+            // o trecho vai até o fim: passa para a próxima
+            if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+        } else {
+            player.seekTo(seg.second)
+        }
+        PlayerErrors.notify("Parte sem música pulada")
+    }
+
+    // ------------------------------------------------------------ widget
+    private var widgetJob: Job? = null
+    private var widgetCoverFor: String? = null
+
+    private fun scheduleWidget(coverChanged: Boolean) {
+        val needCover = coverChanged || widgetCoverFor != player.currentMediaItem?.mediaId
+        widgetJob?.cancel()
+        widgetJob = scope.launch {
+            delay(300)
+            val item = player.currentMediaItem
+            val t = item?.let(Tracks::fromItem)
+            val nextIdx = player.nextMediaItemIndex
+            val next = if (nextIdx != C.INDEX_UNSET) Tracks.fromItem(player.getMediaItemAt(nextIdx)) else null
+            val d = store.data.value
+            val origin = when {
+                t?.src == "radio" -> "MODO RÁDIO"
+                d.queueSource.startsWith("playlist:") -> "PLAYLIST " + d.queueSource.removePrefix("playlist:").uppercase()
+                else -> ""
+            }
+            val dur = player.duration
+            val ctx = this@PlaybackService
+            val cover = if (needCover && t != null) withContext(Dispatchers.IO) { CoverArt.bitmap(ctx, t.id, 320) } else null
+            val color = if (t != null) withContext(Dispatchers.IO) { CoverArt.color(ctx, t.id, cover) } else CoverArt.FALLBACK
+            val st = WidgetState(
+                hasTrack = t != null,
+                title = t?.title ?: "",
+                artist = t?.channel ?: "",
+                playing = player.isPlaying,
+                origin = origin,
+                nextTitle = next?.title ?: "",
+                nextReady = next != null && (UrlCache.has(next.id) || Downloads.isDownloaded(next.id)),
+                radio = store.settings.radio,
+                progress = if (dur > 0 && dur != C.TIME_UNSET) player.currentPosition.toFloat() / dur else 0f,
+                color = color,
+                lastTitle = t?.title ?: WidgetState.read(ctx).lastTitle,
+            )
+            if (needCover) widgetCoverFor = t?.id
+            withContext(Dispatchers.IO) { WidgetState.save(ctx, st, cover, coverChanged = needCover) }
         }
     }
 
@@ -252,7 +354,7 @@ class PlaybackService : MediaSessionService() {
             val fresh = tracks.filter { it.id !in seen }.take(20)
             if (fresh.isEmpty()) return@launch
             val start = player.mediaItemCount
-            player.addMediaItems(fresh.map(Tracks::toItem))
+            player.addMediaItems(fresh.map { Tracks.toItem(it.copy(src = "radio")) })
             if (playWhenRadioArrives && player.playbackState == Player.STATE_ENDED) {
                 player.seekTo(start, 0)
                 player.prepare()
@@ -299,5 +401,15 @@ class PlaybackService : MediaSessionService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> =
             Futures.immediateFuture(mediaItems.map { Tracks.rebuild(it) }.toMutableList())
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val d = store.data.value
+            val items = d.queue.map(Tracks::toItem)
+            val idx = d.queueIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+            return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, idx, 0))
+        }
     }
 }

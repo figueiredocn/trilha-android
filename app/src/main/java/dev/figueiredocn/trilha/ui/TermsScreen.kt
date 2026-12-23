@@ -71,10 +71,17 @@ fun TermsScreen(onAccept: () -> Unit, onExit: () -> Unit) {
     Column(Modifier.fillMaxSize().background(C.Noite).safeDrawingPadding().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Ic.Doc, null, tint = C.Laranja, modifier = Modifier.size(24.dp))
-            Text("Antes de começar", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(if (Terms.current(ctx) != null) "Termos atualizados" else "Antes de começar", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         }
-        Text("Leia os termos até o fim. O uso do Trilha é de sua responsabilidade e só é liberado após o aceite.",
-            color = C.Cinza, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+        val previous = remember { Terms.current(ctx) }
+        if (previous != null) {
+            Text("Os termos de uso foram atualizados (versão ${Terms.VERSION}): agora incluem as playlists offline, o pular partes sem música e o widget. Para continuar usando o Trilha, leia e aceite novamente. Seu aceite anterior (versão ${previous.termos_versao}) continua guardado no histórico.",
+                color = C.LaranjaClaro, fontSize = 13.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(top = 6.dp, bottom = 12.dp).clip(RoundedCornerShape(10.dp)).background(C.LaranjaFundo).padding(10.dp))
+        } else {
+            Text("Leia os termos até o fim. O uso do Trilha é de sua responsabilidade e só é liberado após o aceite.",
+                color = C.Cinza, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+        }
         Box(
             Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Grafite)
                 .border(1.dp, C.Linha, RoundedCornerShape(14.dp))

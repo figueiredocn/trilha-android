@@ -12,10 +12,12 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import dev.figueiredocn.trilha.data.Store
 import dev.figueiredocn.trilha.net.Net
 import dev.figueiredocn.trilha.yt.UrlCache
+import dev.figueiredocn.trilha.yt.YouTube
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.io.File
 import java.io.IOException
@@ -30,13 +32,36 @@ object AudioPipeline {
     const val CACHE_MB = 400L
     @Volatile private var cache: SimpleCache? = null
 
+    @Volatile private var db: StandaloneDatabaseProvider? = null
+    @Volatile private var downloads: SimpleCache? = null
+
+    fun database(context: Context): StandaloneDatabaseProvider = db ?: synchronized(this) {
+        db ?: StandaloneDatabaseProvider(context.applicationContext).also { db = it }
+    }
+
+    /** Cache temporário (músicas ouvidas), apagado sozinho quando passa de 400 MB. */
     fun cache(context: Context): SimpleCache = cache ?: synchronized(this) {
         cache ?: SimpleCache(
             File(context.cacheDir, "audio"),
             LeastRecentlyUsedCacheEvictor(CACHE_MB * 1024 * 1024),
-            StandaloneDatabaseProvider(context),
+            database(context),
         ).also { cache = it }
     }
+
+    /** Músicas baixadas para ouvir offline: permanentes, só saem quando o usuário remove. */
+    fun downloadCache(context: Context): SimpleCache = downloads ?: synchronized(this) {
+        downloads ?: SimpleCache(
+            File(context.filesDir, "offline"),
+            NoOpCacheEvictor(),
+            database(context),
+        ).also { downloads = it }
+    }
+
+    fun isCached(context: Context, id: String): Boolean = runCatching {
+        val c = cache(context)
+        val len = androidx.media3.datasource.cache.ContentMetadata.getContentLength(c.getContentMetadata(id))
+        len > 0 && c.isCached(id, 0, len)
+    }.getOrDefault(false)
 
     fun isMetered(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -46,29 +71,46 @@ object AudioPipeline {
     fun lowQualityNow(context: Context): Boolean =
         Store.get(context).settings.dataSaver && isMetered(context)
 
-    fun dataSourceFactory(context: Context): CacheDataSource.Factory {
-        val app = context.applicationContext
+    /** Pede o áudio ao YouTube (trilha://yt/<id> → endereço real). [low] decide a qualidade. */
+    fun youtubeFactory(context: Context, low: () -> Boolean, useUrlCache: Boolean = true): ResolvingDataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Net.USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
-        val resolving = ResolvingDataSource.Factory(http) { spec ->
+        return ResolvingDataSource.Factory(http) { spec ->
             val uri = spec.uri
             if (uri.scheme == Tracks.SCHEME) {
                 val id = uri.lastPathSegment ?: throw IOException("id ausente")
                 val url = try {
-                    UrlCache.resolve(id, lowQualityNow(app))
+                    if (useUrlCache) UrlCache.resolve(id, low()) else YouTube.audioUrl(id, low())
                 } catch (e: Exception) {
-                    // vira IOException com a explicação, para o player e para a tela
                     throw TrilhaPlaybackException(PlayerErrors.friendly(e), e)
                 }
                 youtubeSpec(spec, url)
             } else spec
         }
+    }
+
+    /**
+     * Leitura do player: primeiro as músicas baixadas (offline), depois o cache temporário,
+     * e só então a internet.
+     */
+    fun dataSourceFactory(context: Context): CacheDataSource.Factory {
+        val app = context.applicationContext
+        return CacheDataSource.Factory()
+            .setCache(downloadCache(app))
+            .setCacheWriteDataSinkFactory(null) // só lê; quem grava aqui é o gerenciador de downloads
+            .setUpstreamDataSourceFactory(streamingFactory(app))
+            .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private fun streamingFactory(context: Context): CacheDataSource.Factory {
+        val app = context.applicationContext
         return CacheDataSource.Factory()
             .setCache(cache(app))
-            .setUpstreamDataSourceFactory(resolving)
+            .setUpstreamDataSourceFactory(youtubeFactory(app, { lowQualityNow(app) }))
             .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
@@ -107,7 +149,7 @@ object AudioPipeline {
 
     /** Baixa o áudio inteiro para o cache (troca instantânea). Bloqueante. */
     fun precache(context: Context, id: String) {
-        val ds = dataSourceFactory(context).createDataSource()
+        val ds = streamingFactory(context).createDataSource()
         val spec = DataSpec.Builder().setUri(Tracks.uriFor(id)).setKey(id).build()
         CacheWriter(ds, spec, null, null).cache()
     }

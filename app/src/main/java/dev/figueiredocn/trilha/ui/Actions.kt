@@ -40,6 +40,7 @@ class Actions(
     var dialog by mutableStateOf<DialogSpec?>(null)
     var showTerms by mutableStateOf(false)
     var showLicense by mutableStateOf(false)
+    var showTimer by mutableStateOf(false)
     var update by mutableStateOf<Updater.Info?>(null)
     var updateProgress by mutableStateOf<Int?>(null)
     var importLauncher: (() -> Unit)? = null
@@ -96,6 +97,19 @@ class Actions(
         MenuAction("Curtir") { like(t) },
         MenuAction("Adicionar à playlist…") { dialog = DialogSpec.Choose(t) },
     )
+
+    fun playPlaylist(name: String, tracks: List<Track>, start: Int = 0) {
+        store.setQueueSource("playlist:$name")
+        conn.playList(tracks, start)
+    }
+
+    fun setOffline(name: String, on: Boolean) {
+        if (on && store.settings.offlineWifiOnly && dev.figueiredocn.trilha.player.AudioPipeline.isMetered(ctx)) {
+            toast("Os downloads começam quando você estiver no Wi-Fi")
+        }
+        store.setOffline(name, on)
+        if (!on) toast("Downloads de “$name” removidos")
+    }
 
     fun addTo(name: String, t: Track) =
         toast(if (store.addToPlaylist(name, t)) "Adicionada em $name" else "Já está em $name")

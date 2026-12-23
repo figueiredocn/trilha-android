@@ -64,11 +64,12 @@ import dev.figueiredocn.trilha.data.Track
 // =============================================================== INÍCIO / BUSCA
 @Composable
 fun HomeScreen(a: Actions, data: AppData, onOpenPlaylist: (String) -> Unit, onSettings: () -> Unit) {
+    val playing = a.conn.isPlaying
     var query by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(20.dp, 20.dp, 20.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                LogoMark(32)
+                LogoMark(32, animated = playing)
                 Spacer(Modifier.width(10.dp))
                 Text("trilha", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 RoundIconButton(Ic.MoreH, "Ajustes", onSettings, tint = C.Cinza)
@@ -138,15 +139,27 @@ fun HomeScreen(a: Actions, data: AppData, onOpenPlaylist: (String) -> Unit, onSe
     }
 }
 
+/** Símbolo do Trilha. Com [animated], as barras sobem e descem como um equalizador. */
 @Composable
-fun LogoMark(size: Int) {
+fun LogoMark(size: Int, animated: Boolean = false) {
     val s = size / 256f
+    val anim = androidx.compose.animation.core.rememberInfiniteTransition(label = "eq")
+    val phases = listOf(0, 300, 700, 150, 500)
     Box(Modifier.size(size.dp).clip(RoundedCornerShape((60 * s).dp)).background(C.Grafite)) {
         val heights = listOf(70, 118, 160, 104, 58)
         var x = (256 - (5 * 22 + 4 * 12)) / 2f
-        for (h in heights) {
-            Box(Modifier.padding(start = (x * s).dp, top = ((198 - h) * s).dp)
-                .size((22 * s).dp, (h * s).dp).clip(RoundedCornerShape((11 * s).dp)).background(C.Laranja))
+        heights.forEachIndexed { i, h ->
+            val k = if (animated) anim.animateFloat(
+                initialValue = 1f, targetValue = 0.45f,
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    androidx.compose.animation.core.tween(550, delayMillis = 0, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    androidx.compose.animation.core.RepeatMode.Reverse,
+                    initialStartOffset = androidx.compose.animation.core.StartOffset(phases[i]),
+                ), label = "bar$i",
+            ).value else 1f
+            val hh = h * k
+            Box(Modifier.padding(start = (x * s).dp, top = ((198 - hh) * s).dp)
+                .size((22 * s).dp, (hh * s).dp).clip(RoundedCornerShape((11 * s).dp)).background(C.Laranja))
             x += 34
         }
     }
@@ -173,76 +186,6 @@ fun MiniPlayer(conn: PlayerConnection, onOpen: () -> Unit) {
                 conn::toggle, tint = C.Grafite, bg = C.Laranja, iconSize = 18.dp)
         }
         ProgressLine(if (conn.duration > 0) conn.position.toFloat() / conn.duration else 0f, Modifier.padding(horizontal = 4.dp))
-    }
-}
-
-// =============================================================== TOCANDO AGORA
-@Composable
-fun PlayerScreen(a: Actions, data: AppData, onClose: () -> Unit, onQueue: () -> Unit) {
-    val conn = a.conn
-    val t = conn.current
-    val next = conn.queue.getOrNull(conn.index + 1)
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
-    val radioOn = data.settings.radio
-
-    Column(
-        Modifier.fillMaxSize().background(C.Noite).verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RoundIconButton(Ic.Down, "Minimizar player", onClose)
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("TOCANDO AGORA", fontSize = 11.sp, color = C.Cinza, letterSpacing = 0.8.sp)
-                Text("${(conn.index + 1).coerceAtLeast(0)} de ${conn.queue.size} na fila", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-            RoundIconButton(Ic.Queue, "Abrir fila", onQueue)
-        }
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(C.capa(t?.id)), contentAlignment = Alignment.Center) {
-            if (t != null) Thumb(t.id, 342.dp, 24.dp, "hqdefault") else LogoMark(120)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(t?.title ?: "Nada tocando", fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (conn.buffering) "Carregando…" else t?.channel ?: "Busque uma música no Início", fontSize = 15.sp, color = C.Cinza)
-            }
-            if (t != null) RoundIconButton(Ic.Heart, "Salvar em Curtidas", { a.like(t) }, tint = C.Laranja, bg = Color.Transparent, iconSize = 24.dp)
-        }
-        Column {
-            val frac = if (conn.duration > 0) conn.position.toFloat() / conn.duration else 0f
-            Slider(
-                value = if (dragging) dragValue else frac,
-                onValueChange = { dragging = true; dragValue = it },
-                onValueChangeFinished = { conn.seek((dragValue * conn.duration).toLong()); dragging = false },
-                colors = SliderDefaults.colors(thumbColor = C.Branco, activeTrackColor = C.Laranja, inactiveTrackColor = C.Borda),
-            )
-            Row {
-                Text(fmtMs(if (dragging) (dragValue * conn.duration).toLong() else conn.position), fontFamily = Mono, fontSize = 12.sp, color = C.Cinza, modifier = Modifier.weight(1f))
-                Text(fmtMs(conn.duration), fontFamily = Mono, fontSize = 12.sp, color = C.Cinza)
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            RoundIconButton(Ic.Radio, if (radioOn) "Modo rádio ligado" else "Modo rádio desligado", { a.toggleRadio() },
-                tint = if (radioOn) C.Laranja else C.Cinza, bg = Color.Transparent, iconSize = 22.dp)
-            RoundIconButton(Ic.Prev, "Anterior", conn::prev, bg = Color.Transparent, size = 56.dp, iconSize = 30.dp)
-            RoundIconButton(if (conn.isPlaying) Ic.Pause else Ic.Play, if (conn.isPlaying) "Pausar" else "Tocar",
-                conn::toggle, tint = C.Grafite, bg = C.Laranja, size = 76.dp, iconSize = 30.dp)
-            RoundIconButton(Ic.Next, "Próxima", conn::next, bg = Color.Transparent, size = 56.dp, iconSize = 30.dp)
-            RoundIconButton(Ic.Queue, "Abrir fila", onQueue, tint = C.Cinza, bg = Color.Transparent, iconSize = 22.dp)
-        }
-        if (next != null) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Grafite)
-                    .border(1.dp, C.Linha, RoundedCornerShape(14.dp)).padding(12.dp, 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Thumb(next.id, 36.dp, 8.dp)
-                Column(Modifier.weight(1f)) {
-                    Text("A SEGUIR", fontSize = 11.sp, color = C.Cinza, letterSpacing = 0.8.sp)
-                    Text(next.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
     }
 }
 
@@ -335,31 +278,7 @@ fun PlaylistsScreen(a: Actions, data: AppData, open: String?, onOpen: (String?) 
     val conn = a.conn
     val tracks = open?.let { data.playlists[it] }
     if (open != null && tracks != null) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.padding(12.dp, 16.dp, 16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundIconButton(Ic.Back, "Voltar", { onOpen(null) }, bg = Color.Transparent)
-                Column(Modifier.weight(1f)) {
-                    Text(open, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${tracks.size} músicas", fontSize = 13.sp, color = C.Cinza)
-                }
-                if (open != LIKED) RoundIconButton(Ic.Trash, "Excluir playlist", { a.confirmDeletePlaylist(open) { onOpen(null) } }, tint = C.Cinza, bg = Color.Transparent)
-                Spacer(Modifier.width(6.dp))
-                RoundIconButton(Ic.Play, "Tocar playlist", { conn.playList(tracks) }, tint = C.Grafite, bg = C.Laranja, size = 52.dp)
-            }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) {
-                if (tracks.isEmpty()) item {
-                    Text("Playlist vazia. Toque e segure numa música (ou no ⋮) para adicionar.", color = C.Cinza, fontSize = 13.sp, modifier = Modifier.padding(12.dp))
-                }
-                itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                    TrackRow(t, onClick = { conn.playList(tracks, i) }, actions = listOf(
-                        MenuAction("Tocar a partir daqui") { conn.playList(tracks, i) },
-                        MenuAction("Tocar a seguir") { conn.playNext(t) },
-                        MenuAction("Adicionar à fila") { conn.enqueue(listOf(t)) },
-                        MenuAction("Remover da playlist") { a.store.removeFromPlaylist(open, i) },
-                    ))
-                }
-            }
-        }
+        PlaylistDetail(a, data, open, tracks, onBack = { onOpen(null) })
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -380,7 +299,7 @@ fun PlaylistsScreen(a: Actions, data: AppData, open: String?, onOpen: (String?) 
                     Text(name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("${list.size} músicas", fontSize = 13.sp, color = C.Cinza)
                 }
-                if (list.isNotEmpty()) RoundIconButton(Ic.Play, "Tocar $name", { conn.playList(list) }, tint = C.Grafite, bg = C.Laranja, iconSize = 18.dp)
+                if (list.isNotEmpty()) RoundIconButton(Ic.Play, "Tocar $name", { a.playPlaylist(name, list) }, tint = C.Grafite, bg = C.Laranja, iconSize = 18.dp)
             }
         }
         item {

@@ -56,13 +56,14 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
     private lateinit var conn: PlayerConnection
     private val sharedLink = mutableStateOf<String?>(null)
+    private val openRequest = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         conn = PlayerConnection(this)
         handleIntent(intent)
-        setContent { TrilhaTheme { App(conn, sharedLink) } }
+        setContent { TrilhaTheme { App(conn, sharedLink, openRequest) } }
     }
 
     override fun onStart() { super.onStart(); if (Terms.isAccepted(this)) conn.connect() }
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     /** Link compartilhado pelo app do YouTube (Compartilhar › Trilha). */
     private fun handleIntent(intent: Intent?) {
+        intent?.getStringExtra("open")?.let { openRequest.value = it }
         if (intent?.action != Intent.ACTION_SEND) return
         val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         Regex("https?://\\S+").find(text)?.value?.let { sharedLink.value = it }
@@ -82,7 +84,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun App(conn: PlayerConnection, sharedLink: MutableState<String?>) {
+fun App(conn: PlayerConnection, sharedLink: MutableState<String?>, openRequest: MutableState<String?>) {
     val ctx = LocalContext.current
     val store = remember { Store.get(ctx) }
     val data by store.data.collectAsStateWithLifecycle()
@@ -121,6 +123,17 @@ fun App(conn: PlayerConnection, sharedLink: MutableState<String?>) {
     }
     LaunchedEffect(Unit) { while (true) { conn.tick(); delay(500) } }
     LaunchedEffect(sharedLink.value) { sharedLink.value?.let { a.openLink(it); sharedLink.value = null } }
+    LaunchedEffect(openRequest.value) {
+        when (openRequest.value) {
+            "player" -> showPlayer = true
+            "queue" -> { showPlayer = false; tab = 1 }
+            "home" -> { showPlayer = false; tab = 0 }
+        }
+        openRequest.value = null
+    }
+    // playlists offline: baixa o que falta e acompanha o andamento
+    LaunchedEffect(data.offline, data.playlists) { dev.figueiredocn.trilha.offline.Downloads.sync(ctx, data) }
+    LaunchedEffect(Unit) { while (true) { dev.figueiredocn.trilha.offline.Downloads.refresh(); delay(1_500) } }
     LaunchedEffect(conn.error) { conn.error?.let { a.toast(it); conn.error = null } }
     val notice by dev.figueiredocn.trilha.player.PlayerErrors.last.collectAsStateWithLifecycle()
     LaunchedEffect(notice) { notice?.let { a.toast(it); dev.figueiredocn.trilha.player.PlayerErrors.consume() } }
@@ -237,6 +250,30 @@ private fun Dialogs(a: Actions, playlists: List<String>) {
             dismissButton = {
                 if (progress == null) TextButton(onClick = { a.skipUpdate(info) }) { Text("Pular esta versão", color = C.Cinza) }
             },
+            containerColor = C.Painel,
+        )
+    }
+
+    if (a.showTimer) {
+        val left = dev.figueiredocn.trilha.player.SleepTimer.label.collectAsStateWithLifecycle().value
+        AlertDialog(
+            onDismissRequest = { a.showTimer = false },
+            title = { Text("Timer de sono") },
+            text = {
+                Column {
+                    Text(if (left != null) "Ligado: $left" else "A música para sozinha depois do tempo escolhido.", color = C.Cinza, fontSize = 13.sp,
+                        modifier = Modifier.padding(bottom = 8.dp))
+                    listOf(15, 30, 45, 60, 90).forEach { m ->
+                        TextButton(onClick = { dev.figueiredocn.trilha.player.SleepTimer.startMinutes(m); a.showTimer = false; a.toast("A música para em $m minutos") },
+                            modifier = Modifier.fillMaxWidth()) { Text("$m minutos", color = C.Branco, modifier = Modifier.fillMaxWidth()) }
+                    }
+                    TextButton(onClick = { dev.figueiredocn.trilha.player.SleepTimer.endOfTrack(); a.showTimer = false; a.toast("Para no fim desta música") },
+                        modifier = Modifier.fillMaxWidth()) { Text("No fim desta música", color = C.Branco, modifier = Modifier.fillMaxWidth()) }
+                    if (left != null) TextButton(onClick = { dev.figueiredocn.trilha.player.SleepTimer.cancel(); a.showTimer = false; a.toast("Timer desligado") },
+                        modifier = Modifier.fillMaxWidth()) { Text("Desligar timer", color = C.LaranjaClaro, modifier = Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { a.showTimer = false }) { Text("Fechar", color = C.Cinza) } },
             containerColor = C.Painel,
         )
     }

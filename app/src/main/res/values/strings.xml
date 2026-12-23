@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Trilha</string>
+    <string name="widget_desc">Música tocando agora, com play, pausa e próxima</string>
+    <string name="downloads_channel">Downloads offline</string>
+    <string name="downloads_channel_desc">Progresso das músicas baixadas para ouvir sem internet</string>
 </resources>

@@ -17,6 +17,7 @@ data class Track(
     val title: String,
     val channel: String = "",
     val duration: Long? = null,   // segundos (null = ao vivo / desconhecido)
+    val src: String? = null,      // "radio" quando veio do modo rádio
 )
 
 @Serializable
@@ -26,6 +27,9 @@ data class Settings(
     val radio: Boolean = true,          // modo rádio
     val radioEarly: Boolean = true,     // rádio sem pausa
     val dataSaver: Boolean = false,     // qualidade menor nos dados móveis
+    val skipNonMusic: Boolean = true,   // pular partes sem música (SponsorBlock)
+    val offlineWifiOnly: Boolean = true,
+    val offlineLowQuality: Boolean = false,
     val updateCheck: Boolean = true,
     val lastUpdateCheck: Long = 0,
     val skipVersion: String? = null,
@@ -39,6 +43,8 @@ data class AppData(
     val queueIndex: Int = 0,
     val playlists: Map<String, List<Track>> = mapOf(LIKED to emptyList()),
     val history: List<Track> = emptyList(),
+    val queueSource: String = "",                 // "playlist:<nome>", "busca", ""…
+    val offline: List<String> = emptyList(),      // playlists baixadas para ouvir offline
 )
 
 /** Formato do dados.json do Trilha para Windows (só o que importamos). */
@@ -112,11 +118,28 @@ class Store private constructor(context: Context) {
         d.copy(playlists = d.playlists + (name to pl))
     }
 
+    fun movePlaylistItem(name: String, from: Int, to: Int) = update { d ->
+        val pl = d.playlists[name].orEmpty().toMutableList()
+        if (from in pl.indices && to in pl.indices) pl.add(to, pl.removeAt(from))
+        d.copy(playlists = d.playlists + (name to pl))
+    }
+
+    fun setPlaylistOrder(name: String, tracks: List<Track>) = update { d ->
+        if (name in d.playlists) d.copy(playlists = d.playlists + (name to tracks)) else d
+    }
+
+    fun setOffline(name: String, on: Boolean) = update { d ->
+        val set = d.offline.toMutableList().apply { remove(name); if (on) add(name) }
+        d.copy(offline = set)
+    }
+
+    fun setQueueSource(src: String) = update { it.copy(queueSource = src) }
+
     fun createPlaylist(name: String, tracks: List<Track> = emptyList()) =
         update { it.copy(playlists = it.playlists + (name to tracks)) }
 
     fun deletePlaylist(name: String) = update {
-        if (name == LIKED) it else it.copy(playlists = it.playlists - name)
+        if (name == LIKED) it else it.copy(playlists = it.playlists - name, offline = it.offline - name)
     }
 
     /** Importa playlists do Trilha para PC. Junta com as que já existem, sem repetir músicas. */
