@@ -124,6 +124,9 @@ object Downloads {
         synchronized(this) { nextTry[d.request.id] = if (wait == Long.MAX_VALUE) Long.MAX_VALUE else now + wait }
     }
 
+    /** Falhou, mas ainda vai tentar sozinha (para a tela, conta como "na fila"). */
+    fun willRetry(id: String) = _states.value[id]?.failed == true && !gaveUp(id)
+
     /** Músicas que falharam e não vão mais tentar sozinhas. */
     fun gaveUp(id: String) = synchronized(this) { (tries[id] ?: 0) >= MAX_TRIES || nextTry[id] == Long.MAX_VALUE }
 
@@ -164,7 +167,7 @@ object Downloads {
         manager(app)
         refresh()
         val wanted = LinkedHashMap<String, Track>()
-        for (name in data.offline) data.playlists[name]?.forEach { wanted.putIfAbsent(it.id, it) }
+        for (name in data.offline) data.playlists[name]?.forEach { if (it.id !in data.offlineSkip) wanted.putIfAbsent(it.id, it) }
         val have = _states.value
         for ((id, t) in wanted) {
             val st = have[id]?.state

@@ -79,7 +79,13 @@ object AudioPipeline {
         Store.get(context).settings.dataSaver && isMetered(context)
 
     /** Pede o áudio ao YouTube (trilha://yt/<id> → endereço real). [low] decide a qualidade. */
-    fun youtubeFactory(context: Context, low: () -> Boolean, useUrlCache: Boolean = true, beforeResolve: (() -> Unit)? = null): ResolvingDataSource.Factory {
+    fun youtubeFactory(
+        context: Context,
+        low: () -> Boolean,
+        useUrlCache: Boolean = true,
+        beforeResolve: (() -> Unit)? = null,
+        patientOnBot: Boolean = false,
+    ): ResolvingDataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Net.USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
@@ -89,14 +95,38 @@ object AudioPipeline {
             val uri = spec.uri
             if (uri.scheme == Tracks.SCHEME) {
                 val id = uri.lastPathSegment ?: throw IOException("id ausente")
-                val url = try {
-                    if (!(useUrlCache && UrlCache.has(id))) beforeResolve?.invoke()
-                    if (useUrlCache) UrlCache.resolve(id, low()) else YouTube.audioUrl(id, low())
-                } catch (e: Exception) {
-                    throw TrilhaPlaybackException(PlayerErrors.friendly(e), e)
-                }
+                val url = resolvePatiently(id, low, useUrlCache, beforeResolve, patientOnBot)
                 youtubeSpec(spec, url)
             } else spec
+        }
+    }
+
+    /** Esperas silenciosas quando o YouTube pede verificação (o player só parece carregando). */
+    private val BOT_WAITS = longArrayOf(10_000, 30_000, 60_000)
+
+    private fun resolvePatiently(
+        id: String, low: () -> Boolean, useUrlCache: Boolean,
+        beforeResolve: (() -> Unit)?, patient: Boolean,
+    ): String {
+        var attempt = 0
+        while (true) {
+            try {
+                if (!(useUrlCache && UrlCache.has(id))) beforeResolve?.invoke()
+                return if (useUrlCache) UrlCache.resolve(id, low()) else YouTube.audioUrl(id, low())
+            } catch (e: Exception) {
+                val bot = PlayerErrors.classify(e) == FailKind.BOT
+                if (bot) BotGate.trip(10)
+                // Espera e tenta de novo só se não houver música baixada à frente para tocar no lugar
+                if (!bot || !patient || attempt >= BOT_WAITS.size || BotGate.hasLocalAhead()) {
+                    throw TrilhaPlaybackException(PlayerErrors.friendly(e), e)
+                }
+                try {
+                    Thread.sleep(BOT_WAITS[attempt++]) // se o usuário trocar de música, o carregamento é interrompido aqui
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw java.io.InterruptedIOException("troca de música")
+                }
+            }
         }
     }
 
@@ -114,11 +144,11 @@ object AudioPipeline {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    private fun streamingFactory(context: Context): CacheDataSource.Factory {
+    private fun streamingFactory(context: Context, patient: Boolean = true): CacheDataSource.Factory {
         val app = context.applicationContext
         return CacheDataSource.Factory()
             .setCache(cache(app))
-            .setUpstreamDataSourceFactory(youtubeFactory(app, { lowQualityNow(app) }))
+            .setUpstreamDataSourceFactory(youtubeFactory(app, { lowQualityNow(app) }, patientOnBot = patient))
             .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
@@ -157,7 +187,8 @@ object AudioPipeline {
 
     /** Baixa o áudio inteiro para o cache (troca instantânea). Bloqueante. */
     fun precache(context: Context, id: String) {
-        val ds = streamingFactory(context).createDataSource()
+        if (BotGate.active) return // durante o bloqueio, nada de pedidos extras
+        val ds = streamingFactory(context, patient = false).createDataSource()
         val spec = DataSpec.Builder().setUri(Tracks.uriFor(id)).setKey(id).build()
         CacheWriter(ds, spec, null, null).cache()
     }

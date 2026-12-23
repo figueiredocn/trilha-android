@@ -45,6 +45,7 @@ data class AppData(
     val history: List<Track> = emptyList(),
     val queueSource: String = "",                 // "playlist:<nome>", "busca", ""…
     val offline: List<String> = emptyList(),      // playlists baixadas para ouvir offline
+    val offlineSkip: List<String> = emptyList(),  // músicas que o usuário tirou do download (ids)
 )
 
 /** Formato do dados.json do Trilha para Windows (só o que importamos). */
@@ -130,7 +131,14 @@ class Store private constructor(context: Context) {
 
     fun setOffline(name: String, on: Boolean) = update { d ->
         val set = d.offline.toMutableList().apply { remove(name); if (on) add(name) }
-        d.copy(offline = set)
+        // ligar ou desligar a playlist inteira desfaz as remoções individuais dela
+        val ids = d.playlists[name].orEmpty().map { it.id }.toSet()
+        d.copy(offline = set, offlineSkip = d.offlineSkip.filterNot { it in ids })
+    }
+
+    /** Tira (ou devolve) uma música do download, sem mexer na playlist. */
+    fun setTrackOffline(id: String, on: Boolean) = update { d ->
+        d.copy(offlineSkip = if (on) d.offlineSkip - id else (d.offlineSkip - id) + id)
     }
 
     fun setQueueSource(src: String) = update { it.copy(queueSource = src) }

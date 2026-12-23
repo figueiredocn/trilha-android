@@ -111,6 +111,11 @@ class Actions(
         if (!on) toast("Downloads de “$name” removidos")
     }
 
+    fun setTrackOffline(t: Track, on: Boolean) {
+        store.setTrackOffline(t.id, on)
+        toast(if (on) "“${t.title}” volta a ser baixada" else "“${t.title}” removida do download")
+    }
+
     fun addTo(name: String, t: Track) =
         toast(if (store.addToPlaylist(name, t)) "Adicionada em $name" else "Já está em $name")
 

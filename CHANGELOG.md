@@ -1,5 +1,13 @@
 # Novidades do Trilha para Android
 
+## 0.2.1
+
+- **Remover uma música do download:** no menu ⋮ da música, dentro de uma playlist offline. Dá para baixá-la de novo pelo mesmo menu.
+- **Tocar com menos interrupções:** quando o YouTube limita a conexão, o Trilha espera em silêncio e segue pelas músicas baixadas ou já guardadas. Só avisa quando não tem outro jeito.
+- **Downloads mais estáveis:** uma música por vez, com nova tentativa automática quando alguma falha.
+- **Sem internet:** o player segue pelas músicas baixadas em vez de parar.
+- **Registro de erros mais completo:** inclui as falhas de download e os casos em que o app fecha sozinho.
+
 ## 0.2.0
 
 **Termos de uso atualizados (versão 1.1).** Ao abrir, o app pede um novo aceite: os termos agora incluem as playlists offline, o pular partes sem música e o widget.

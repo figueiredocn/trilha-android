@@ -75,9 +75,12 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
         }
 
         // ---- offline
-        val done = list.count { states[it.id]?.done == true }
-        val active = list.filter { states[it.id]?.active == true }
-        val failed = list.count { states[it.id]?.failed == true }
+        val inDl = list.filter { it.id !in data.offlineSkip }        // músicas que devem ficar no aparelho
+        val total = inDl.size
+        val done = inDl.count { states[it.id]?.done == true }
+        // falha que ainda vai tentar sozinha aparece como "na fila"; só conta como falha quando desistiu
+        val active = inDl.filter { states[it.id]?.active == true || Downloads.willRetry(it.id) }
+        val failed = inDl.count { states[it.id]?.failed == true && Downloads.gaveUp(it.id) }
         Row(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Grafite)
                 .border(1.dp, C.Linha, RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
@@ -89,19 +92,19 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
                 Text(
                     when {
                         !offline -> "Ouvir sem internet"
-                        done == list.size -> "Disponível offline"
+                        done == total -> "Disponível offline"
                         else -> "Baixando para ouvir offline"
                     }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     when {
                         !offline -> "Baixa as músicas desta playlist no aparelho"
-                        done == list.size -> "Todas as ${list.size} músicas tocam sem internet"
-                        failed > 0 && active.isEmpty() -> "$done de ${list.size} prontas · $failed não baixaram"
-                        active.isNotEmpty() && failed > 0 -> "$done de ${list.size} prontas · baixando · $failed com falha"
-                        active.isNotEmpty() -> "$done de ${list.size} prontas · baixando uma por vez"
-                        a.store.settings.offlineWifiOnly -> "$done de ${list.size} prontas · o resto baixa no Wi-Fi"
-                        else -> "$done de ${list.size} prontas"
+                        done == total && total < list.size -> "$total de ${list.size} músicas tocam sem internet"
+                        done == total -> "Todas as $total músicas tocam sem internet"
+                        failed > 0 && active.isEmpty() -> "$done de $total prontas · $failed não baixaram"
+                        active.isNotEmpty() -> "$done de $total prontas · baixando"
+                        a.store.settings.offlineWifiOnly -> "$done de $total prontas · o resto baixa no Wi-Fi"
+                        else -> "$done de $total prontas"
                     }, fontSize = 12.sp, color = if (failed > 0) C.LaranjaClaro else C.Cinza,
                 )
             }
@@ -144,20 +147,20 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
                             Text(listOf(t.channel, fmtTime(t.duration)).filter { it.isNotBlank() }.joinToString(" · "),
                                 fontSize = 12.sp, color = C.Cinza, maxLines = 1)
                         }
+                        val skipped = t.id in data.offlineSkip
                         when {
+                            offline && skipped -> Text("não baixada", fontSize = 11.sp, color = C.Cinza)
                             offline && st?.done == true -> Icon(Ic.Check, "Baixada", tint = C.Verde, modifier = Modifier.size(16.dp))
-                            offline && st?.active == true -> Text(
+                            offline && (st?.active == true || Downloads.willRetry(t.id)) -> Text(
                                 when {
+                                    st == null || st.failed -> "na fila"
                                     st.percent >= 1f -> "${st.percent.toInt()}%"
                                     st.bytes > 0 -> "%.1f MB".format(st.bytes / 1_048_576f)
                                     st.queued -> "na fila"
                                     else -> "iniciando"
                                 }, fontSize = 11.sp, color = C.LaranjaClaro, fontFamily = Mono,
                             )
-                            offline && st?.failed == true -> Text(
-                                if (Downloads.gaveUp(t.id)) "falhou" else "tenta de novo já já",
-                                fontSize = 11.sp, color = C.LaranjaClaro,
-                            )
+                            offline && st?.failed == true -> Text("não baixou", fontSize = 11.sp, color = C.LaranjaClaro)
                         }
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Ic.MoreV, "Mais opções", tint = C.Cinza, modifier = Modifier.size(18.dp)) }
@@ -167,7 +170,13 @@ fun PlaylistDetail(a: Actions, data: AppData, name: String, tracks: List<Track>,
                                     "Tocar a seguir" to { conn.playNext(t) },
                                     "Adicionar à fila" to { conn.enqueue(listOf(t)) },
                                     "Remover da playlist" to { a.store.removeFromPlaylist(name, i) },
-                                ).forEach { (label, act) ->
+                                ).let { base ->
+                                    when {
+                                        !offline -> base
+                                        t.id in data.offlineSkip -> base + ("Baixar esta música" to { a.setTrackOffline(t, true) })
+                                        else -> base + ("Remover do download" to { a.setTrackOffline(t, false) })
+                                    }
+                                }.forEach { (label, act) ->
                                     DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; act() })
                                 }
                             }

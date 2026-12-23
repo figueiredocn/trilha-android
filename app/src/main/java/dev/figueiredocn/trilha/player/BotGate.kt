@@ -12,7 +12,14 @@ object BotGate {
 
     fun trip(minutes: Int) {
         until = maxOf(until, System.currentTimeMillis() + minutes * 60_000L)
+        runCatching { onTrip() }
     }
 
     fun clear() { until = 0L }
+
+    /** O serviço de música informa se há uma música à frente que toca sem o YouTube. */
+    @Volatile var hasLocalAhead: () -> Boolean = { false }
+
+    /** Chamado quando o bloqueio começa (o serviço pausa os downloads). */
+    @Volatile var onTrip: () -> Unit = {}
 }

@@ -103,6 +103,17 @@ class PlaybackService : MediaSessionService() {
         }
         scheduleWidget(coverChanged = true)
 
+        // Bloqueio do YouTube: o carregamento (em outra linha de execução) consulta esta foto da fila
+        BotGate.hasLocalAhead = { localAhead }
+        BotGate.onTrip = { scope.launch { dev.figueiredocn.trilha.offline.Downloads.pauseForBot(this@PlaybackService) } }
+        scope.launch {
+            while (isActive) {
+                val ids = snapshotIds() // o player só pode ser lido nesta linha principal
+                localAhead = withContext(Dispatchers.IO) { ids.any { AudioPipeline.isDownloaded(this@PlaybackService, it) || AudioPipeline.isCached(this@PlaybackService, it) } }
+                delay(3_000)
+            }
+        }
+
         // a cada 5 s: perto do fim da música? pré-baixa a próxima
         scope.launch {
             while (isActive) {
@@ -120,6 +131,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        BotGate.hasLocalAhead = { false }
+        BotGate.onTrip = {}
         SleepTimer.onFire = null
         SleepTimer.onEndOfTrack = null
         networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
@@ -177,6 +190,7 @@ class PlaybackService : MediaSessionService() {
             if (isPlaying) {
                 // tocou de verdade: zera as contagens de falha
                 consecutiveFailures = 0
+                noInternetNoticeShown = false
                 player.currentMediaItem?.mediaId?.let { attempts.remove(it) }
                 waitingNetwork = false
             }
@@ -210,7 +224,6 @@ class PlaybackService : MediaSessionService() {
         } else {
             player.seekTo(seg.second)
         }
-        PlayerErrors.notify("Parte sem música pulada")
     }
 
     // ------------------------------------------------------------ widget
@@ -260,6 +273,18 @@ class PlaybackService : MediaSessionService() {
     private var waitingNetwork = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    private var noInternetNoticeShown = false
+    @Volatile private var localAhead = false
+
+    private fun snapshotIds(): List<String> =
+        (player.currentMediaItemIndex + 1 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+
+    /**
+     * Erros são resolvidos em silêncio sempre que possível (o usuário não vê nada):
+     * endereço vencido → pede outro; sem internet ou YouTube desconfiado → segue pelas músicas
+     * baixadas ou já guardadas; vídeo indisponível → pula. Só avisa quando não tem jeito.
+     * Tudo fica no registro de erros (Ajustes › Enviar relatório de erros).
+     */
     private fun handleError(error: PlaybackException) {
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
@@ -267,7 +292,7 @@ class PlaybackService : MediaSessionService() {
         val kind = PlayerErrors.classify(error)
         val n = (attempts[id] ?: 0) + 1
         attempts[id] = n
-        PlayerErrors.report(this, "Tocar \"$title\" ($id) [${error.errorCodeName}] tipo=$kind tentativa=$n", error)
+        PlayerErrors.log(this, "Tocar \"$title\" ($id) [${error.errorCodeName}] tipo=$kind tentativa=$n", error)
         val position = player.currentPosition
 
         fun retry(delayMs: Long) {
@@ -281,65 +306,57 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        fun jump(index: Int) {
+            attempts.remove(id)
+            player.seekTo(index, 0)
+            player.prepare()
+            player.play()
+        }
+
         fun skip(reason: String) {
             consecutiveFailures++
             attempts.remove(id)
             if (consecutiveFailures >= 3) {
                 // várias seguidas: para, em vez de "queimar" a fila inteira
                 player.pause()
-                PlayerErrors.notify("Várias músicas falharam seguidas. $reason Toque em play para tentar de novo.")
                 consecutiveFailures = 0
+                PlayerErrors.notify("Não foi possível tocar agora. $reason")
                 return
             }
             if (player.hasNextMediaItem()) {
-                PlayerErrors.notify("Pulando “$title”: $reason")
                 player.seekToNextMediaItem()
                 player.prepare()
                 player.play()
             } else {
-                PlayerErrors.notify("Não deu para tocar “$title”: $reason")
+                PlayerErrors.notify("Não deu para tocar “$title”. $reason")
             }
         }
 
         when (kind) {
             FailKind.EXPIRED -> if (n <= 2) retry(0) else skip(PlayerErrors.friendly(error))
             FailKind.NETWORK -> {
-                // sem internet: se houver músicas baixadas mais à frente na fila, segue por elas
-                val offlineNext = if (!hasInternet()) nextDownloaded() else -1
-                if (offlineNext >= 0) {
-                    attempts.remove(id)
-                    PlayerErrors.notify("Sem internet: “$title” não está baixada. Tocando as músicas offline.")
-                    player.seekTo(offlineNext, 0)
-                    player.prepare()
-                    player.play()
-                    return
-                }
-                // senão, não pula nada e espera a conexão voltar
+                val local = nextLocal()
+                if (local >= 0) { jump(local); return }
+                // nada guardado à frente: espera a conexão voltar e continua sozinho
                 waitingNetwork = true
                 attempts.remove(id)
-                PlayerErrors.notify("Sem internet. O Trilha continua sozinho quando a conexão voltar.")
+                if (!noInternetNoticeShown) {
+                    noInternetNoticeShown = true
+                    PlayerErrors.notify("Sem internet. A música continua quando a conexão voltar.")
+                }
                 watchNetwork()
             }
             FailKind.BOT -> {
-                // O bloqueio é da conexão, não da música: pular para a próxima só gasta mais
-                // pedidos e prolonga o bloqueio. Downloads param; músicas baixadas seguem tocando.
+                // o player já esperou em silêncio (parecendo carregar) antes de chegar aqui
                 BotGate.trip(10)
-                dev.figueiredocn.trilha.offline.Downloads.pauseForBot(this)
-                val offlineNext = nextDownloaded()
+                val local = nextLocal()
                 when {
-                    offlineNext >= 0 -> {
-                        attempts.remove(id)
-                        PlayerErrors.notify("O YouTube pediu uma verificação. Enquanto isso, tocando as músicas baixadas.")
-                        player.seekTo(offlineNext, 0); player.prepare(); player.play()
-                    }
-                    n == 1 -> {
-                        PlayerErrors.notify("O YouTube pediu uma verificação. Tentando de novo em 30 segundos…")
-                        retry(30_000)
-                    }
+                    local >= 0 -> jump(local)
+                    n == 1 -> retry(60_000)
                     else -> {
                         attempts.remove(id)
                         player.pause()
-                        PlayerErrors.notify("O YouTube bloqueou sua conexão por alguns minutos. Toque em play mais tarde ou troque entre Wi-Fi e dados móveis.")
+                        PlayerErrors.notify("O YouTube está limitando sua conexão agora. Toque em play daqui a alguns minutos ou troque entre Wi-Fi e dados móveis.")
                     }
                 }
             }
@@ -348,18 +365,19 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /** Próxima música da fila que toca sem pedir nada ao YouTube (baixada ou já guardada), ou -1. */
+    private fun nextLocal(): Int {
+        for (i in player.currentMediaItemIndex + 1 until player.mediaItemCount) {
+            val mid = player.getMediaItemAt(i).mediaId
+            if (AudioPipeline.isDownloaded(this, mid) || AudioPipeline.isCached(this, mid)) return i
+        }
+        return -1
+    }
+
     private fun hasInternet(): Boolean {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
-
-    /** Posição da próxima música da fila que já está baixada, ou -1. */
-    private fun nextDownloaded(): Int {
-        for (i in player.currentMediaItemIndex + 1 until player.mediaItemCount) {
-            if (AudioPipeline.isDownloaded(this, player.getMediaItemAt(i).mediaId)) return i
-        }
-        return -1
     }
 
     /** Retoma a música quando a internet voltar. */
@@ -375,7 +393,6 @@ class PlaybackService : MediaSessionService() {
                     player.currentMediaItem?.mediaId?.let { UrlCache.invalidate(it) }
                     player.prepare()
                     player.play()
-                    PlayerErrors.notify("Internet de volta. Continuando…")
                 }
             }
         }
