@@ -16,7 +16,10 @@ import androidx.media3.datasource.cache.SimpleCache
 import dev.figueiredocn.trilha.data.Store
 import dev.figueiredocn.trilha.net.Net
 import dev.figueiredocn.trilha.yt.UrlCache
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Caminho do áudio:  trilha://yt/<id>  →  (cache local)  →  endereço real do YouTube.
@@ -53,8 +56,14 @@ object AudioPipeline {
         val resolving = ResolvingDataSource.Factory(http) { spec ->
             val uri = spec.uri
             if (uri.scheme == Tracks.SCHEME) {
-                val id = uri.lastPathSegment ?: error("id ausente")
-                spec.withUri(Uri.parse(UrlCache.resolve(id, lowQualityNow(app))))
+                val id = uri.lastPathSegment ?: throw IOException("id ausente")
+                val url = try {
+                    UrlCache.resolve(id, lowQualityNow(app))
+                } catch (e: Exception) {
+                    // vira IOException com a explicação, para o player e para a tela
+                    throw TrilhaPlaybackException(PlayerErrors.friendly(e), e)
+                }
+                youtubeSpec(spec, url)
             } else spec
         }
         return CacheDataSource.Factory()
@@ -62,6 +71,38 @@ object AudioPipeline {
             .setUpstreamDataSourceFactory(resolving)
             .setCacheKeyFactory { spec -> spec.key ?: spec.uri.toString() }
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private val requestNumber = AtomicLong(0)
+    private val POST_BODY = byteArrayOf(0x78, 0)
+
+    /**
+     * Pedido ao servidor de vídeo do YouTube do mesmo jeito que o NewPipe faz:
+     * POST com corpo "x\0", parâmetro rn, User-Agent do cliente que gerou o endereço
+     * e cabeçalhos de navegador para endereços do cliente WEB.
+     */
+    private fun youtubeSpec(spec: DataSpec, url: String): DataSpec {
+        var finalUrl = url
+        val headers = HashMap(spec.httpRequestHeaders)
+        if (Uri.parse(url).path?.startsWith("/videoplayback") == true) {
+            if (!url.contains("&rn=")) finalUrl += "&rn=" + requestNumber.getAndIncrement()
+            if (YoutubeParsingHelper.isWebStreamingUrl(url)) {
+                headers["Origin"] = "https://www.youtube.com"
+                headers["Referer"] = "https://www.youtube.com"
+                headers["Sec-Fetch-Dest"] = "empty"
+                headers["Sec-Fetch-Mode"] = "cors"
+                headers["Sec-Fetch-Site"] = "cross-site"
+            }
+            headers["User-Agent"] = if (YoutubeParsingHelper.isVisionOsStreamingUrl(url))
+                YoutubeParsingHelper.getVisionOsUserAgent(null) else Net.USER_AGENT
+            return spec.buildUpon()
+                .setUri(Uri.parse(finalUrl))
+                .setHttpMethod(DataSpec.HTTP_METHOD_POST)
+                .setHttpBody(POST_BODY)
+                .setHttpRequestHeaders(headers)
+                .build()
+        }
+        return spec.withUri(Uri.parse(finalUrl))
     }
 
     /** Baixa o áudio inteiro para o cache (troca instantânea). Bloqueante. */

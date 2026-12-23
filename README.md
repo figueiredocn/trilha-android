@@ -122,6 +122,7 @@ As regras da Play Store não aceitam apps que tocam conteúdo do YouTube fora do
 - **Termos de uso:** [`TERMOS.md`](TERMOS.md). **O uso do app é de responsabilidade do usuário.** O aceite é obrigatório na primeira abertura e fica registrado no aparelho, em `files/termos/`, com a cópia do texto aceito, o `aceite.json` (data, hora, versão e SHA-256) e o histórico `aceites.log`. Ele pode ser exportado em **Ajustes › Exportar comprovante do aceite**.
 - **Privacidade:** [`PRIVACIDADE.md`](PRIVACIDADE.md). Nenhum dado pessoal é coletado. Tudo fica no aparelho.
 - **Licença:** software livre sob a [GNU GPL v3](LICENSE).
+- **Créditos:** o acesso ao YouTube usa o [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), e a geração do poToken (`potoken/`) foi adaptada do [NewPipe](https://github.com/TeamNewPipe/NewPipe). Os dois são GPL-3.0, e o código adaptado mantém o aviso de origem.
 
 O Trilha não tem vínculo com o YouTube ou o Google. "YouTube" é marca de seus respectivos donos.
 

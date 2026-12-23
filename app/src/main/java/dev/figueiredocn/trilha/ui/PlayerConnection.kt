@@ -32,7 +32,10 @@ class PlayerConnection(private val context: Context) {
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = sync()
         override fun onPlayerError(e: androidx.media3.common.PlaybackException) {
-            error = "Não foi possível tocar: ${e.errorCodeName}"
+            // o serviço já traduziu o motivo (mesmo processo); se não, usa o próprio erro
+            error = dev.figueiredocn.trilha.player.PlayerErrors.last.value
+                ?: dev.figueiredocn.trilha.player.PlayerErrors.friendly(e)
+            dev.figueiredocn.trilha.player.PlayerErrors.consume()
         }
     }
 

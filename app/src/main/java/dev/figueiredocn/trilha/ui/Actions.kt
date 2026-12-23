@@ -146,6 +146,25 @@ class Actions(
         }
     }
 
+    // ---------- relatório de erros ----------
+    fun shareErrorLog() {
+        val f = dev.figueiredocn.trilha.player.PlayerErrors.logFile(ctx)
+        if (!f.exists() || f.length() == 0L) { toast("Nenhum erro registrado até agora"); return }
+        runCatching {
+            val dir = java.io.File(ctx.cacheDir, "updates").apply { mkdirs() }
+            val copy = java.io.File(dir, "trilha-erros.txt"); f.copyTo(copy, overwrite = true)
+            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", copy)
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "Trilha — relatório de erros")
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(android.content.Intent.createChooser(send, "Enviar relatório de erros")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { toast("Não consegui abrir o compartilhamento") }
+    }
+
     // ---------- atualizações ----------
     fun checkUpdate(manual: Boolean) {
         if (manual) toast("Verificando atualizações…")

@@ -1,5 +1,12 @@
 # Novidades do Trilha para Android
 
+## 0.1.1
+
+- Correção: algumas músicas não tocavam e mostravam "ERROR_CODE_IO_UNSPECIFIED". O YouTube estava pedindo "confirme que você não é um robô". Agora o Trilha gera o comprovante de navegador (poToken) dentro do próprio app, como o NewPipe faz.
+- Os pedidos de áudio ao YouTube seguem o mesmo formato do NewPipe, o que reduz recusas e cortes.
+- Mensagens de erro claras (restrição de idade, vídeo indisponível no Brasil, sem internet etc.) no lugar de códigos técnicos.
+- Novo em Ajustes: "Enviar relatório de erros", para mandar os detalhes de uma falha.
+
 ## 0.1.0
 
 - Primeira versão do Trilha para Android.

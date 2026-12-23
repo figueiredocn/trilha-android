@@ -107,6 +107,7 @@ fun SettingsScreen(a: Actions, data: AppData) {
                         refresh++
                     }, true)
                 ActionRow("Importar playlists do PC", "Arquivo dados.json do Trilha para Windows", "Importar", { a.importPc() }, true)
+                ActionRow("Enviar relatório de erros", "Arquivo erros.log, para mandar a quem está ajudando você", "Enviar", { a.shareErrorLog() }, true)
             }
         }
         item {

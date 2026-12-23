@@ -140,6 +140,8 @@ class PlaybackService : MediaSessionService() {
 
         override fun onPlayerError(error: PlaybackException) {
             val id = player.currentMediaItem?.mediaId ?: return
+            val title = player.currentMediaItem?.mediaMetadata?.title ?: id
+            PlayerErrors.report(this@PlaybackService, "Tocar \"$title\" ($id) [${error.errorCodeName}]", error)
             if (retried.add(id)) {
                 // endereço expirado ou recusado: descobre de novo e continua de onde parou
                 UrlCache.invalidate(id)

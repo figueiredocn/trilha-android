@@ -78,6 +78,12 @@ dependencies {
     // YouTube (busca, playlists, mix do rádio e endereço do áudio) — GPL-3.0
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
+
+    // poToken (BotGuard numa WebView local), adaptado do NewPipe
+    implementation("io.reactivex.rxjava3:rxjava:3.1.12")
+    implementation("io.reactivex.rxjava3:rxandroid:3.0.2")
+    implementation("androidx.webkit:webkit:1.12.1")
 
     // Player em segundo plano, notificação, tela bloqueada e fone Bluetooth
     val media3 = "1.5.1"
