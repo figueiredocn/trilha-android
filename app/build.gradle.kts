@@ -54,6 +54,10 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests.all { it.environment("TRILHA_DIAG", System.getenv("TRILHA_DIAG") ?: "0") }
+    }
+
     packaging {
         resources {
             excludes += listOf(
@@ -95,4 +99,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("androidx.core:core-ktx:1.15.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

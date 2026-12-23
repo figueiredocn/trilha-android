@@ -5,7 +5,7 @@ name: Build e Release (Android)
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    paths-ignore: ["**.md", "docs/**", ".github/diag/**", "app/src/test/**", ".github/workflows/diagnostico.yml"]
   workflow_dispatch:
 
 concurrency:
